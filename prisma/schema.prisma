@@ -1,0 +1,53 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+enum WebsiteStatus {
+  NONE
+  SOCIAL_ONLY
+  BROKEN
+  HTTP_NO_SSL
+  ACTIVE
+}
+
+enum CrmStatus {
+  NEW
+  QUEUED
+  CALLED_NO_ANSWER
+  INTERESTED
+  MEETING_BOOKED
+  NOT_INTERESTED
+}
+
+model Lead {
+  id               String        @id @default(uuid())
+  businessName     String
+  category         String
+  city             String
+  neighborhood     String?
+  address          String
+  /// E.164 format (e.g. +40215550101); empty string when no phone is listed
+  phone            String
+  googleMapsUrl    String        @unique
+  websiteUrl       String?
+  websiteStatus    WebsiteStatus
+  rating           Float?
+  reviewCount      Int           @default(0)
+  /// 0-100, computed by lib/scoring.ts on ingest
+  opportunityScore Int           @default(0)
+  crmStatus        CrmStatus     @default(NEW)
+  callNotes        String?
+  lastContactedAt  DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@index([category])
+  @@index([websiteStatus])
+  @@index([crmStatus])
+  @@index([phone])
+}

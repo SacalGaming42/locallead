@@ -1,0 +1,380 @@
+/**
+ * Seeds 25 realistic MOCK local businesses in Bucharest across 4 categories.
+ * All names, addresses, phone numbers and URLs are fictional test data.
+ * Idempotent: wipes the Lead table, then inserts.
+ */
+import { PrismaClient, type CrmStatus, type WebsiteStatus } from "@prisma/client";
+import { computeOpportunityScore } from "../lib/scoring";
+import { normalizePhone } from "../lib/phone";
+
+const prisma = new PrismaClient();
+
+type SeedLead = {
+  businessName: string;
+  category: "Plumber" | "Dental Clinic" | "Auto Repair" | "Salon";
+  neighborhood: string;
+  address: string;
+  phone: string; // raw, normalized on insert
+  websiteStatus: WebsiteStatus;
+  websiteUrl?: string;
+  rating: number | null;
+  reviewCount: number;
+  crmStatus?: CrmStatus;
+  callNotes?: string;
+  contactedDaysAgo?: number;
+};
+
+const LEADS: SeedLead[] = [
+  // ── Plumbers (7) ───────────────────────────────────────────────
+  {
+    businessName: "Instalații Rapid Dristor",
+    category: "Plumber",
+    neighborhood: "Sector 3",
+    address: "Str. Dristorului 84, București",
+    phone: "021 555 0101",
+    websiteStatus: "NONE",
+    rating: 4.7,
+    reviewCount: 84,
+  },
+  {
+    businessName: "Termo-Sanitar Popescu",
+    category: "Plumber",
+    neighborhood: "Sector 2",
+    address: "Șos. Ștefan cel Mare 27, București",
+    phone: "0722 555 102",
+    websiteStatus: "SOCIAL_ONLY",
+    websiteUrl: "https://www.facebook.com/termosanitarpopescu",
+    rating: 4.5,
+    reviewCount: 41,
+    crmStatus: "QUEUED",
+  },
+  {
+    businessName: "Hidro Expert Militari",
+    category: "Plumber",
+    neighborhood: "Sector 6",
+    address: "Bd. Iuliu Maniu 112, București",
+    phone: "021 555 0103",
+    websiteStatus: "NONE",
+    rating: 4.0, // local-proof boundary: exactly 4.0 + exactly 15 reviews
+    reviewCount: 15,
+  },
+  {
+    businessName: "Desfundări Non-Stop Berceni",
+    category: "Plumber",
+    neighborhood: "Sector 4",
+    address: "Str. Turnu Măgurele 9, București",
+    phone: "021 555 0104",
+    websiteStatus: "NONE",
+    rating: 4.6,
+    reviewCount: 14, // one review short of local proof
+  },
+  {
+    businessName: "Instalatorul de Cartier",
+    category: "Plumber",
+    neighborhood: "Sector 5",
+    address: "Calea Rahovei 201, București",
+    phone: "0733 555 105",
+    websiteStatus: "SOCIAL_ONLY",
+    websiteUrl: "https://www.instagram.com/instalatoruldecartier",
+    rating: 3.9, // just under 4.0
+    reviewCount: 49, // just under high-volume bonus
+    crmStatus: "CALLED_NO_ANSWER",
+    callNotes: "Rang 6x, no voicemail. Try again before 10am.",
+    contactedDaysAgo: 2,
+  },
+  {
+    businessName: "AquaFix Instalații",
+    category: "Plumber",
+    neighborhood: "Sector 1",
+    address: "Str. Buzești 45, București",
+    phone: "021 555 0106",
+    websiteStatus: "HTTP_NO_SSL",
+    websiteUrl: "http://aquafix-instalatii.ro",
+    rating: 4.3,
+    reviewCount: 27,
+  },
+  {
+    businessName: "Mihai Instalații Sanitare",
+    category: "Plumber",
+    neighborhood: "Sector 2",
+    address: "Str. Fabrica de Glucoză 18, București",
+    phone: "", // no phone listed — exercises the callable-phone rule
+    websiteStatus: "NONE",
+    rating: null, // brand-new listing, no reviews yet
+    reviewCount: 0,
+  },
+
+  // ── Dental Clinics (6) ─────────────────────────────────────────
+  {
+    businessName: "Clinica Dentară Zâmbet Sănătos",
+    category: "Dental Clinic",
+    neighborhood: "Sector 1",
+    address: "Calea Victoriei 155, București",
+    phone: "021 555 0108",
+    websiteStatus: "BROKEN",
+    websiteUrl: "https://zambetsanatos.ro",
+    rating: 4.8,
+    reviewCount: 132,
+    crmStatus: "INTERESTED",
+    callNotes: "Spoke with Dr. Marinescu. Site has been down since summer. Wants a demo + pricing by email.",
+    contactedDaysAgo: 1,
+  },
+  {
+    businessName: "Dent Art Studio Floreasca",
+    category: "Dental Clinic",
+    neighborhood: "Sector 1",
+    address: "Str. Glodeni 6, București",
+    phone: "021 555 0109",
+    websiteStatus: "ACTIVE",
+    websiteUrl: "https://dentartstudio.ro",
+    rating: 4.9,
+    reviewCount: 210,
+  },
+  {
+    businessName: "Cabinet Stomatologic Dr. Ionescu",
+    category: "Dental Clinic",
+    neighborhood: "Sector 4",
+    address: "Bd. Constantin Brâncoveanu 72, București",
+    phone: "021 555 0110",
+    websiteStatus: "NONE",
+    rating: 4.4,
+    reviewCount: 38,
+    crmStatus: "QUEUED",
+  },
+  {
+    businessName: "Smile Center Titan",
+    category: "Dental Clinic",
+    neighborhood: "Sector 3",
+    address: "Bd. Nicolae Grigorescu 31, București",
+    phone: "0744 555 111",
+    websiteStatus: "SOCIAL_ONLY",
+    websiteUrl: "https://www.facebook.com/smilecentertitan",
+    rating: 4.2,
+    reviewCount: 50, // exactly at high-volume bonus
+    crmStatus: "MEETING_BOOKED",
+    callNotes: "Meeting Thursday 14:00 at the clinic. Owner wants online booking + Google reviews widget.",
+    contactedDaysAgo: 4,
+  },
+  {
+    businessName: "DentaCare Drumul Taberei",
+    category: "Dental Clinic",
+    neighborhood: "Sector 6",
+    address: "Str. Brașov 23, București",
+    phone: "021 555 0112",
+    websiteStatus: "HTTP_NO_SSL",
+    websiteUrl: "http://dentacare-dt.ro",
+    rating: 3.8,
+    reviewCount: 22,
+    crmStatus: "NOT_INTERESTED",
+    callNotes: "Receptionist said nephew handles the website. Not interested.",
+    contactedDaysAgo: 9,
+  },
+  {
+    businessName: "Ortodent Clinic Colentina",
+    category: "Dental Clinic",
+    neighborhood: "Sector 2",
+    address: "Șos. Colentina 64, București",
+    phone: "021 555 0113",
+    websiteStatus: "SOCIAL_ONLY",
+    websiteUrl: "https://www.instagram.com/ortodent.colentina",
+    rating: 4.6,
+    reviewCount: 67,
+  },
+
+  // ── Auto Repair (6) ────────────────────────────────────────────
+  {
+    businessName: "Service Auto Bogdan & Fiii",
+    category: "Auto Repair",
+    neighborhood: "Sector 5",
+    address: "Str. Progresului 140, București",
+    phone: "0723 555 114",
+    websiteStatus: "NONE",
+    rating: 4.5,
+    reviewCount: 96,
+  },
+  {
+    businessName: "Vulcanizare Express Pantelimon",
+    category: "Auto Repair",
+    neighborhood: "Sector 2",
+    address: "Șos. Pantelimon 310, București",
+    phone: "021 555 0115",
+    websiteStatus: "NONE",
+    rating: 4.1,
+    reviewCount: 33,
+    crmStatus: "CALLED_NO_ANSWER",
+    callNotes: "Busy line twice. Best time is probably after 17:00.",
+    contactedDaysAgo: 3,
+  },
+  {
+    businessName: "AutoMax Service Militari",
+    category: "Auto Repair",
+    neighborhood: "Sector 6",
+    address: "Str. Valea Cascadelor 2, București",
+    phone: "021 555 0116",
+    websiteStatus: "BROKEN",
+    websiteUrl: "https://automax-militari.ro",
+    rating: 4.3,
+    reviewCount: 58,
+  },
+  {
+    businessName: "Electro Auto Diagnoza Vitan",
+    category: "Auto Repair",
+    neighborhood: "Sector 3",
+    address: "Calea Vitan 99, București",
+    phone: "021 555 0117",
+    websiteStatus: "SOCIAL_ONLY",
+    websiteUrl: "https://www.facebook.com/electroautovitan",
+    rating: 3.4,
+    reviewCount: 12,
+    crmStatus: "NOT_INTERESTED",
+    callNotes: "Owner hung up. Do not call again.",
+    contactedDaysAgo: 12,
+  },
+  {
+    businessName: "Tinichigerie Vopsitorie Rahova",
+    category: "Auto Repair",
+    neighborhood: "Sector 5",
+    address: "Str. Sebastian 48, București",
+    phone: "0755 555 118",
+    websiteStatus: "BROKEN",
+    websiteUrl: "https://tinichigerie-rahova.ro",
+    rating: 4.0,
+    reviewCount: 19,
+  },
+  {
+    businessName: "CarCare Premium Service",
+    category: "Auto Repair",
+    neighborhood: "Sector 1",
+    address: "Bd. Ion Mihalache 210, București",
+    phone: "021 555 0119",
+    websiteStatus: "ACTIVE",
+    websiteUrl: "https://carcarepremium.ro",
+    rating: 4.2,
+    reviewCount: 31,
+  },
+
+  // ── Salons (6) ─────────────────────────────────────────────────
+  {
+    businessName: "Salon Bella Donna",
+    category: "Salon",
+    neighborhood: "Sector 4",
+    address: "Str. Huedin 3, București",
+    phone: "0766 555 120",
+    websiteStatus: "SOCIAL_ONLY",
+    websiteUrl: "https://www.instagram.com/salonbelladonna.ro",
+    rating: 4.8,
+    reviewCount: 156,
+    crmStatus: "INTERESTED",
+    callNotes: "Loves the booking page idea. Send Instagram-to-website demo, follow up Monday.",
+    contactedDaysAgo: 5,
+  },
+  {
+    businessName: "Frizeria Clasică Cotroceni",
+    category: "Salon",
+    neighborhood: "Sector 5",
+    address: "Bd. Eroilor 14, București",
+    phone: "021 555 0121",
+    websiteStatus: "NONE",
+    rating: 4.9,
+    reviewCount: 72,
+  },
+  {
+    businessName: "Studio Glam Unghii & Gene",
+    category: "Salon",
+    neighborhood: "Sector 3",
+    address: "Str. Liviu Rebreanu 11, București",
+    phone: "0745 555 122",
+    websiteStatus: "SOCIAL_ONLY",
+    websiteUrl: "https://www.instagram.com/studioglam.buc",
+    rating: 4.4,
+    reviewCount: 29,
+    crmStatus: "QUEUED",
+  },
+  {
+    businessName: "Coafor Elena Tineretului",
+    category: "Salon",
+    neighborhood: "Sector 4",
+    address: "Bd. Gheorghe Șincai 7, București",
+    phone: "021 555 0123",
+    websiteStatus: "HTTP_NO_SSL",
+    websiteUrl: "http://coafor-elena.ro",
+    rating: 4.6,
+    reviewCount: 45,
+  },
+  {
+    businessName: "Barber Shop Lipscani",
+    category: "Salon",
+    neighborhood: "Sector 3",
+    address: "Str. Lipscani 52, București",
+    phone: "021 555 0124",
+    websiteStatus: "BROKEN",
+    websiteUrl: "https://barberlipscani.ro",
+    rating: 3.9, // high volume but fails local-proof rating
+    reviewCount: 61,
+  },
+  {
+    businessName: "Beauty Lounge Aviatorilor",
+    category: "Salon",
+    neighborhood: "Sector 1",
+    address: "Bd. Aviatorilor 40, București",
+    phone: "021 555 0125",
+    websiteStatus: "ACTIVE",
+    websiteUrl: "https://beautylounge-aviatorilor.ro",
+    rating: 3.7,
+    reviewCount: 9,
+  },
+];
+
+function slugify(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/(^-|-$)/g, "");
+}
+
+const DAY = 24 * 60 * 60 * 1000;
+
+async function main() {
+  const now = Date.now();
+
+  const data = LEADS.map((l, i) => {
+    const phone = normalizePhone(l.phone);
+    return {
+      businessName: l.businessName,
+      category: l.category,
+      city: "Bucharest",
+      neighborhood: l.neighborhood,
+      address: l.address,
+      phone,
+      googleMapsUrl: `https://www.google.com/maps/place/?q=place_id:ChIJmock${String(i + 1).padStart(3, "0")}-${slugify(l.businessName)}`,
+      websiteUrl: l.websiteUrl ?? null,
+      websiteStatus: l.websiteStatus,
+      rating: l.rating,
+      reviewCount: l.reviewCount,
+      opportunityScore: computeOpportunityScore({
+        websiteStatus: l.websiteStatus,
+        rating: l.rating,
+        reviewCount: l.reviewCount,
+        phone,
+      }),
+      crmStatus: l.crmStatus ?? "NEW",
+      callNotes: l.callNotes ?? null,
+      lastContactedAt: l.contactedDaysAgo !== undefined ? new Date(now - l.contactedDaysAgo * DAY) : null,
+      // stagger ingest dates over the last ~25 days so "newest" sorting is meaningful
+      createdAt: new Date(now - (LEADS.length - i) * DAY),
+    };
+  });
+
+  const deleted = await prisma.lead.deleteMany();
+  const created = await prisma.lead.createMany({ data });
+  console.log(`Seed complete: removed ${deleted.count}, inserted ${created.count} leads.`);
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(() => prisma.$disconnect());

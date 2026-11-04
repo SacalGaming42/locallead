@@ -1,0 +1,41 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
+import { prisma } from "@/lib/db";
+import { Dashboard } from "@/components/dashboard/dashboard";
+
+// Server Components render once per request (after connection()), so a single request
+// timestamp is stable. Passing it down keeps "2d ago" labels identical on server and client.
+function requestTimestamp() {
+  return Date.now();
+}
+
+async function DashboardData() {
+  await connection(); // read the DB at request time, not at build time
+  const leads = await prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } });
+  const now = requestTimestamp();
+  return <Dashboard initialLeads={leads} now={now} />;
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="flex h-screen flex-col">
+      <div className="h-11 border-b border-border" />
+      <div className="flex flex-1">
+        <div className="w-60 border-r border-border bg-zinc-50/60 dark:bg-zinc-950/40" />
+        <div className="flex-1 space-y-2 p-4">
+          {Array.from({ length: 12 }, (_, i) => (
+            <div key={i} className="h-7 animate-pulse rounded bg-muted" />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function Home() {
+  return (
+    <Suspense fallback={<DashboardSkeleton />}>
+      <DashboardData />
+    </Suspense>
+  );
+}
