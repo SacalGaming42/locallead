@@ -1,10 +1,10 @@
 "use client";
 
-import { Moon, Sun } from "lucide-react";
+import { Moon, Radar, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
 
-export function TopBar({ total }: { total: number }) {
+export function TopBar({ total, onFindLeads }: { total: number; onFindLeads: () => void }) {
   const { resolvedTheme, setTheme } = useTheme();
 
   return (
@@ -21,7 +21,10 @@ export function TopBar({ total }: { total: number }) {
       </nav>
       <span className="text-xs text-muted-foreground tabular-nums">{total} leads in database</span>
 
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex items-center gap-1.5">
+        <Button size="lg" onClick={onFindLeads} className="bg-blue-600 text-white hover:bg-blue-700">
+          <Radar /> Find new leads
+        </Button>
         <Button
           variant="ghost"
           size="icon"

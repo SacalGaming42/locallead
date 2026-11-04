@@ -33,6 +33,8 @@ type Props = {
   onToggleRow: (id: string) => void;
   onToggleAll: () => void;
   activeId: string | null;
+  /** leads inserted/updated by the last scrape, flagged with a "New" tag */
+  recentIds: Set<string>;
   onOpen: (id: string) => void;
   onStatusChange: (id: string, status: CrmStatus) => void;
   now: number;
@@ -49,6 +51,7 @@ export function LeadsTable({
   onToggleRow,
   onToggleAll,
   activeId,
+  recentIds,
   onOpen,
   onStatusChange,
   now,
@@ -133,8 +136,15 @@ export function LeadsTable({
                   />
                 </td>
                 <td className="max-w-[300px] px-2">
-                  <div className="truncate font-medium text-foreground" title={l.businessName}>
-                    {l.businessName}
+                  <div className="flex items-center gap-1.5">
+                    <span className="truncate font-medium text-foreground" title={l.businessName}>
+                      {l.businessName}
+                    </span>
+                    {recentIds.has(l.id) && (
+                      <span className="shrink-0 rounded bg-blue-600 px-1 py-px text-[9px] font-semibold tracking-wide text-white uppercase">
+                        New
+                      </span>
+                    )}
                   </div>
                 </td>
                 <td className="truncate px-2 text-muted-foreground">{l.category}</td>

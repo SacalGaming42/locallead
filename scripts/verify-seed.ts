@@ -64,7 +64,11 @@ function countBy<T>(items: T[], key: (t: T) => string) {
 
 async function seedChecks() {
   console.log("\n— Seeded data —");
-  const leads = await prisma.lead.findMany();
+  // only the 25 mock rows from prisma/seed.ts; scraped leads live alongside them
+  const leads = await prisma.lead.findMany({ where: { googleMapsUrl: { contains: "place_id:ChIJmock" } } });
+  const all = await prisma.lead.findMany();
+  const badScores = all.filter((l) => l.opportunityScore !== computeOpportunityScore(l));
+  check(`all ${all.length} leads (seeded + scraped) have consistent scores`, badScores.length, 0);
 
   check("lead count = 25", leads.length, 25);
   check("4 categories", new Set(leads.map((l) => l.category)).size, 4);

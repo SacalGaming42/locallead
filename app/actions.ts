@@ -64,6 +64,11 @@ export async function saveCallNotes(id: string, notes: string): Promise<Lead> {
   });
 }
 
+/** Full lead list, used to refresh the dashboard after a scrape. */
+export async function listLeads(): Promise<Lead[]> {
+  return prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } });
+}
+
 /** Bulk action: move selected leads into the call queue. */
 export async function queueLeads(ids: string[]): Promise<number> {
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_BULK) throw new Error("Invalid selection");

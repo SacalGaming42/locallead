@@ -1,10 +1,16 @@
 /**
- * Quick sanity checks for client helpers (CSV export, pitch script).
- * Run: npx tsx scripts/check-helpers.ts
+ * Helper checks: CSV export, pitch script, website classifier, Maps URL canonicalisation.
+ * Run: npm run check:helpers
  */
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import type { Lead } from "@prisma/client";
 import { leadsToCsv } from "../lib/leads";
 import { buildScript, qualificationHeadline, scriptToText } from "../lib/pitch";
+import { classifyWebsite, type WebsiteCheckResult } from "../lib/website-checker";
+import { canonicalMapsUrl } from "../lib/maps-url";
+import { parseLocation } from "../lib/ingest";
+import { resolveCategory } from "../lib/scrape-presets";
 
 const lead: Lead = {
   id: "x",
@@ -50,5 +56,200 @@ check("No unresolved placeholders", !/\{\w+\}/.test(script), script);
 const noneScript = scriptToText(buildScript({ ...lead, websiteStatus: "NONE", reviewCount: 84 }));
 check("NONE script matches spec opener", noneScript.includes("I noticed you guys have 84 great reviews on Google for hair & beauty in Bucharest, but when you click through, there's no website attached"), noneScript);
 
-console.log(failures === 0 ? "\nALL HELPER CHECKS PASSED" : `\n${failures} FAILED`);
-if (failures) process.exitCode = 1;
+// ── classifyWebsite(): unit tests with a mock fetch ───────────────
+type MockSpec = { status?: number; finalUrl?: string; headers?: Record<string, string>; fail?: "network" | "timeout" };
+
+function mockFetch(routes: Record<string, MockSpec>) {
+  const calls: string[] = [];
+  const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    calls.push(`${method} ${url}`);
+    const spec = routes[`${method} ${url}`] ?? routes[url];
+    if (!spec || spec.fail === "network") throw new TypeError("fetch failed");
+    if (spec.fail === "timeout") throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    const res = new Response(null, { status: spec.status ?? 200, headers: spec.headers });
+    Object.defineProperty(res, "url", { value: spec.finalUrl ?? url });
+    return res;
+  }) as typeof fetch;
+  return { impl, calls };
+}
+
+async function expectStatus(
+  name: string,
+  raw: string | null | undefined,
+  routes: Record<string, MockSpec>,
+  expected: WebsiteCheckResult["websiteStatus"],
+  extra?: (r: WebsiteCheckResult, calls: string[]) => [boolean, string] | void,
+) {
+  const { impl, calls } = mockFetch(routes);
+  const r = await classifyWebsite(raw, { fetchImpl: impl, timeoutMs: 500 });
+  const more = extra?.(r, calls);
+  const ok = r.websiteStatus === expected && (!more || more[0]);
+  check(name, ok, `got ${r.websiteStatus} (${r.websiteUrl}) calls=${JSON.stringify(calls)} ${more?.[1] ?? ""}`);
+}
+
+async function classifierUnitTests() {
+  console.log("\n— classifyWebsite (mocked network) —");
+  const noCalls = (_: WebsiteCheckResult, c: string[]): [boolean, string] => [c.length === 0, "expected no fetch"];
+
+  await expectStatus("null → NONE", null, {}, "NONE", noCalls);
+  await expectStatus("whitespace → NONE", "   ", {}, "NONE", noCalls);
+  await expectStatus("mailto: → NONE", "mailto:office@x.ro", {}, "NONE", noCalls);
+  await expectStatus("facebook.com → SOCIAL_ONLY (no fetch)", "https://www.facebook.com/salon", {}, "SOCIAL_ONLY", noCalls);
+  await expectStatus("m.facebook.com → SOCIAL_ONLY", "http://m.facebook.com/x", {}, "SOCIAL_ONLY", noCalls);
+  await expectStatus("instagram without scheme → SOCIAL_ONLY", "instagram.com/studio", {}, "SOCIAL_ONLY", noCalls);
+  await expectStatus("linktr.ee → SOCIAL_ONLY", "https://linktr.ee/barber", {}, "SOCIAL_ONLY", noCalls);
+  await expectStatus("pages.ymanager.ro → SOCIAL_ONLY", "https://pages.ymanager.ro/salon-x", {}, "SOCIAL_ONLY", noCalls);
+  await expectStatus("programari.ro → SOCIAL_ONLY", "https://www.programari.ro/salon-x", {}, "SOCIAL_ONLY", noCalls);
+  await expectStatus("tiktok.com → SOCIAL_ONLY", "https://www.tiktok.com/@x", {}, "SOCIAL_ONLY", noCalls);
+  await expectStatus("look-alike domain is not social", "https://notfacebook.com/", { "https://notfacebook.com/": {} }, "ACTIVE");
+  await expectStatus(
+    "google /url?q= wrapper is unwrapped",
+    "https://www.google.com/url?q=https://www.facebook.com/salonx&sa=U",
+    {},
+    "SOCIAL_ONLY",
+    noCalls,
+  );
+
+  await expectStatus("https 200 → ACTIVE", "https://dentist.ro", { "HEAD https://dentist.ro/": {} }, "ACTIVE");
+  await expectStatus("no scheme → tries https → ACTIVE", "dentist.ro", { "HEAD https://dentist.ro/": {} }, "ACTIVE");
+  await expectStatus(
+    "http:// listed but https works → ACTIVE",
+    "http://dentist.ro",
+    { "HEAD https://dentist.ro/": {} },
+    "ACTIVE",
+  );
+  await expectStatus(
+    "HEAD 405 → GET fallback 200 → ACTIVE",
+    "https://dentist.ro",
+    { "HEAD https://dentist.ro/": { status: 405 }, "GET https://dentist.ro/": {} },
+    "ACTIVE",
+  );
+  await expectStatus(
+    "Cloudflare 403 challenge → ACTIVE",
+    "https://dentist.ro",
+    { "https://dentist.ro/": { status: 403, headers: { server: "cloudflare", "cf-mitigated": "challenge" } } },
+    "ACTIVE",
+  );
+  await expectStatus(
+    "redirect lands on facebook → SOCIAL_ONLY",
+    "https://salon.ro",
+    { "HEAD https://salon.ro/": { finalUrl: "https://www.facebook.com/salon" } },
+    "SOCIAL_ONLY",
+    (r) => [r.websiteUrl === "https://www.facebook.com/salon", "websiteUrl should be final URL"],
+  );
+  await expectStatus(
+    "https redirects back to http → HTTP_NO_SSL",
+    "https://old.ro",
+    { "HEAD https://old.ro/": { finalUrl: "http://old.ro/" } },
+    "HTTP_NO_SSL",
+  );
+  await expectStatus(
+    "TLS error on https, http works → HTTP_NO_SSL",
+    "http://old.ro",
+    { "https://old.ro/": { fail: "network" }, "HEAD http://old.ro/": {} },
+    "HTTP_NO_SSL",
+  );
+  await expectStatus(
+    "404 on both https and http → BROKEN",
+    "https://gone.ro",
+    { "https://gone.ro/": { status: 404 }, "http://gone.ro/": { status: 404 } },
+    "BROKEN",
+  );
+  await expectStatus("500 → BROKEN", "https://err.ro", { "https://err.ro/": { status: 500 }, "http://err.ro/": { status: 500 } }, "BROKEN");
+  await expectStatus("DNS/network error → BROKEN", "https://nxdomain-xyz.ro", {}, "BROKEN");
+  await expectStatus(
+    "https timeout → BROKEN without retrying http",
+    "https://slow.ro",
+    { "https://slow.ro/": { fail: "timeout" } },
+    "BROKEN",
+    (_, c) => [c.length === 1, "expected a single HEAD"],
+  );
+}
+
+// ── classifyWebsite(): integration test against a real local HTTP server ──
+async function classifierIntegrationTests() {
+  console.log("\n— classifyWebsite (local HTTP server, real fetch) —");
+  const server = http.createServer((req, res) => {
+    if (req.url === "/ok") return res.writeHead(200, { "content-type": "text/html" }).end("<h1>ok</h1>");
+    if (req.url === "/no-head")
+      return req.method === "HEAD" ? res.writeHead(405).end() : res.writeHead(200).end("ok");
+    if (req.url === "/moved") return res.writeHead(301, { location: "/ok" }).end();
+    if (req.url === "/slow") {
+      setTimeout(() => res.writeHead(200).end("late"), 1500);
+      return;
+    }
+    res.writeHead(404).end("nope");
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+  const { port } = server.address() as AddressInfo;
+  const base = `http://127.0.0.1:${port}`;
+  const run = (p: string) => classifyWebsite(base + p, { timeoutMs: 600 });
+
+  try {
+    // plain-HTTP server: the https attempt fails at TLS, so a working page is HTTP_NO_SSL
+    let r = await run("/ok");
+    check("200 over plain http → HTTP_NO_SSL", r.websiteStatus === "HTTP_NO_SSL", r.websiteStatus);
+    r = await run("/no-head");
+    check("HEAD 405, GET 200 → HTTP_NO_SSL (GET fallback)", r.websiteStatus === "HTTP_NO_SSL", r.websiteStatus);
+    r = await run("/moved");
+    check("301 is followed", r.websiteStatus === "HTTP_NO_SSL" && r.websiteUrl === `${base}/ok`, `${r.websiteStatus} ${r.websiteUrl}`);
+    r = await run("/missing");
+    check("404 → BROKEN", r.websiteStatus === "BROKEN", r.websiteStatus);
+    r = await run("/slow");
+    check("slow response past timeout → BROKEN", r.websiteStatus === "BROKEN", r.websiteStatus);
+    r = await classifyWebsite("http://127.0.0.1:1/", { timeoutMs: 600 });
+    check("connection refused → BROKEN", r.websiteStatus === "BROKEN", r.websiteStatus);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}
+
+// ── Maps URL canonicalisation ──────────────────────────────────────
+function mapsUrlTests() {
+  console.log("\n— canonicalMapsUrl —");
+  const href =
+    "https://www.google.com/maps/place/Salon+X/data=!4m7!3m6!1s0x40b1ff4770adb5b7:0x58147f39579fe6fa!8m2!3d44.43!4d26.10!16s%2Fg%2F11c!19sChIJt7WtcEf_sUAR-uafVzl_FFg?authuser=0&hl=ro&rclk=1";
+  check(
+    "place_id preferred",
+    canonicalMapsUrl(href) === "https://www.google.com/maps/place/?q=place_id:ChIJt7WtcEf_sUAR-uafVzl_FFg",
+    String(canonicalMapsUrl(href)),
+  );
+  const noPid = href.replace(/!19s[^?]+/, "");
+  check(
+    "falls back to ftid",
+    canonicalMapsUrl(noPid) === "https://www.google.com/maps/place/?ftid=0x40b1ff4770adb5b7:0x58147f39579fe6fa",
+    String(canonicalMapsUrl(noPid)),
+  );
+  check("cid links kept", canonicalMapsUrl("https://maps.google.com/?cid=123456789") === "https://maps.google.com/?cid=123456789");
+  check("garbage → null", canonicalMapsUrl("not a url") === null);
+}
+
+function locationTests() {
+  console.log("\n— parseLocation —");
+  const eq = (name: string, got: unknown, want: unknown) =>
+    check(name, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}`);
+  eq("postal 030167 → Sector 3", parseLocation("Calea Moșilor 90, 030167 București", "București"), { city: "Bucharest", neighborhood: "Sector 3" });
+  eq("postal 011754 → Sector 1", parseLocation("Strada Argentina 25, 011754 București", "București"), { city: "Bucharest", neighborhood: "Sector 1" });
+  eq("'Sector 6' text wins", parseLocation("Bd. Iuliu Maniu 7, Sector 6, București", "București"), { city: "Bucharest", neighborhood: "Sector 6" });
+  eq("Ilfov town keeps its name", parseLocation("Strada Pipera 1, Voluntari 077190", "Pipera, București", "Pipera"), { city: "Voluntari", neighborhood: "Pipera" });
+  eq("no address → fallback city + area", parseLocation(null, "Sector 2, București", "Sector 2"), { city: "Bucharest", neighborhood: "Sector 2" });
+
+  console.log("\n— resolveCategory —");
+  eq("preset label → canonical", resolveCategory("Clinică Dentară"), { query: "clinică dentară", category: "Dental Clinic" });
+  eq("accent-insensitive preset", resolveCategory("service auto"), { query: "service auto", category: "Auto Repair" });
+  eq("free text → title case", resolveCategory("croitorie rapidă"), { query: "croitorie rapidă", category: "Croitorie Rapidă" });
+}
+
+async function main() {
+  locationTests();
+  await classifierUnitTests();
+  await classifierIntegrationTests();
+  mapsUrlTests();
+  console.log(failures === 0 ? "\nALL HELPER CHECKS PASSED" : `\n${failures} FAILED`);
+  if (failures) process.exitCode = 1;
+}
+
+main();

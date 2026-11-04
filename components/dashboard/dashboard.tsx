@@ -7,7 +7,10 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { logCallDisposition, queueLeads, saveCallNotes, updateLeadStatus } from "@/app/actions";
+import { listLeads, logCallDisposition, queueLeads, saveCallNotes, updateLeadStatus } from "@/app/actions";
+import type { ScrapeSummary } from "@/lib/ingest";
+import type { ProviderId } from "@/lib/scraper";
+import { ScraperDialog } from "./scraper-dialog";
 import {
   DEFAULT_FILTERS,
   DEFAULT_SORT,
@@ -40,8 +43,10 @@ function downloadCsv(leads: Lead[]) {
   URL.revokeObjectURL(url);
 }
 
-export function Dashboard({ initialLeads, now }: { initialLeads: Lead[]; now: number }) {
+export function Dashboard({ initialLeads, now, provider }: { initialLeads: Lead[]; now: number; provider: ProviderId }) {
   const [leads, setLeads] = useState<Lead[]>(initialLeads);
+  const [scraperOpen, setScraperOpen] = useState(false);
+  const [recentIds, setRecentIds] = useState<Set<string>>(new Set());
   const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
   const [tab, setTab] = useState<StatusTab>("all");
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
@@ -117,6 +122,15 @@ export function Dashboard({ initialLeads, now }: { initialLeads: Lead[]; now: nu
     } catch {
       setLeads(before);
       toast.error("Couldn't queue leads");
+    }
+  }
+
+  async function onScrapeComplete(summary: ScrapeSummary) {
+    try {
+      setLeads(await listLeads());
+      setRecentIds(new Set([...summary.insertedIds, ...summary.updatedIds]));
+    } catch {
+      toast.error("Scrape finished, but refreshing the list failed — reload the page.");
     }
   }
 
@@ -206,7 +220,8 @@ export function Dashboard({ initialLeads, now }: { initialLeads: Lead[]; now: nu
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <TopBar total={leads.length} />
+      <TopBar total={leads.length} onFindLeads={() => setScraperOpen(true)} />
+      <ScraperDialog open={scraperOpen} onOpenChange={setScraperOpen} provider={provider} onComplete={onScrapeComplete} />
 
       <div className="flex min-h-0 flex-1">
         <FilterRail
@@ -288,6 +303,7 @@ export function Dashboard({ initialLeads, now }: { initialLeads: Lead[]; now: nu
             onToggleRow={toggleRow}
             onToggleAll={toggleAll}
             activeId={activeId}
+            recentIds={recentIds}
             onOpen={setActiveId}
             onStatusChange={changeStatus}
             now={now}

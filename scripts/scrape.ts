@@ -1,0 +1,47 @@
+/**
+ * CLI scrape runner.
+ *   npm run scrape -- "instalator" "Sector 3, București" 5            # discover + ingest into SQLite
+ *   npm run scrape -- "instalator" "Sector 3, București" 5 --dry-run  # discover only, print results
+ */
+import { discoverLeads } from "../lib/scraper";
+
+async function main() {
+  const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
+  const dryRun = process.argv.includes("--dry-run");
+  const [query = "instalator", location = "București", max = "5"] = args;
+  const onProgress = (p: { phase: string; message: string }) => console.log(`  [${p.phase}] ${p.message}`);
+
+  if (dryRun) {
+    const t0 = Date.now();
+    const { provider, results } = await discoverLeads({ query, location, maxResults: Number(max), onProgress });
+    console.log(`\n${provider}: ${results.length} results in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+    console.table(
+      results.map((r) => ({
+        name: r.businessName.slice(0, 32),
+        rating: r.rating,
+        reviews: r.reviewCount,
+        phone: r.phone,
+        website: r.websiteUrl?.slice(0, 40) ?? null,
+        address: r.address?.slice(0, 40) ?? null,
+      })),
+    );
+    console.log(results.map((r) => r.googleMapsUrl).join("\n"));
+    return;
+  }
+
+  const { runScrapeJob } = await import("../lib/ingest");
+  const { resolveCategory } = await import("../lib/scrape-presets");
+  const resolved = resolveCategory(query);
+  const summary = await runScrapeJob({ ...resolved, location, maxResults: Number(max), onProgress });
+  console.log("\nSummary:", JSON.stringify(summary, null, 2));
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    const { prisma } = await import("../lib/db");
+    await prisma.$disconnect();
+  });
