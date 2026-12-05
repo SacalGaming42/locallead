@@ -367,6 +367,7 @@ async function main() {
     };
   });
 
+  await prisma.task.deleteMany();
   await prisma.activity.deleteMany();
   const deleted = await prisma.lead.deleteMany();
   const created = await prisma.lead.createMany({ data });
@@ -404,7 +405,29 @@ async function main() {
     });
     calls++;
   }
-  console.log(`Seed complete: removed ${deleted.count}, inserted ${created.count} leads and ${calls} logged calls.`);
+  // tasks: queued leads get a callback, plus a few examples so every Tasks group has data
+  const hour = 60 * 60 * 1000;
+  const at = (offsetMs: number) => new Date(Date.now() + offsetMs);
+  const byStatus = (st: CrmStatus) => contacted.filter((l) => l.crmStatus === st);
+  const taskData: {
+    leadId: string;
+    type: "CALL" | "ACTION";
+    priority: "HIGH" | "MEDIUM" | "LOW";
+    dueAt: Date;
+    note: string;
+  }[] = [];
+  (await prisma.lead.findMany({ where: { crmStatus: "QUEUED" } })).forEach((l, i) =>
+    taskData.push({ leadId: l.id, type: "CALL", priority: "HIGH", dueAt: at([2 * hour, -26 * hour, 28 * hour][i % 3]), note: "Callback requested" }),
+  );
+  const retry = byStatus("CALLED_NO_ANSWER")[0];
+  if (retry) taskData.push({ leadId: retry.id, type: "CALL", priority: "MEDIUM", dueAt: at(-hour), note: "Try again before lunch" });
+  const warm = byStatus("INTERESTED")[0];
+  if (warm) taskData.push({ leadId: warm.id, type: "ACTION", priority: "MEDIUM", dueAt: at(3 * 24 * hour), note: "Send a one-page website mock-up" });
+  const tasks = await prisma.task.createMany({ data: taskData });
+
+  console.log(
+    `Seed complete: removed ${deleted.count}, inserted ${created.count} leads, ${calls} logged calls and ${tasks.count} tasks.`,
+  );
 }
 
 main()

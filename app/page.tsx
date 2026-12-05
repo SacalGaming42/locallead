@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { Dashboard } from "@/components/dashboard/dashboard";
 import { activeProvider } from "@/lib/scraper";
+import { focusQueue } from "@/lib/tasks";
 
 // Server Components render once per request (after connection()), so a single request
 // timestamp is stable. Passing it down keeps "2d ago" labels identical on server and client.
@@ -14,15 +15,20 @@ type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
 
 async function DashboardData({ searchParams }: { searchParams: SearchParams }) {
   await connection(); // read the DB at request time, not at build time
-  const { lead } = await searchParams; // ?lead=<id> opens that lead's cockpit (links from the Calls log)
-  const leads = await prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } });
+  // ?lead=<id> opens that lead's cockpit (links from Calls / Tasks); ?focus=1 works the due task queue
+  const { lead, focus } = await searchParams;
   const now = requestTimestamp();
+  const [leads, queue] = await Promise.all([
+    prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } }),
+    focus === "1" ? focusQueue(now) : Promise.resolve(null),
+  ]);
   return (
     <Dashboard
       initialLeads={leads}
       now={now}
       provider={activeProvider()}
       initialActiveId={typeof lead === "string" ? lead : null}
+      focus={queue ? queue.map((t) => ({ taskId: t.id, leadId: t.leadId })) : null}
     />
   );
 }

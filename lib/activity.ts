@@ -3,10 +3,11 @@
  * Lead fields lastOutcome / lastContactedAt / phoneStatus / phoneVerifiedAt / doNotCall
  * are kept in step with the call history here. Server-only.
  */
-import type { Activity, CallOutcome, CrmStatus, Lead, Prisma } from "@prisma/client";
+import type { Activity, CallOutcome, CrmStatus, Lead, Prisma, Task } from "@prisma/client";
 import { prisma } from "./db";
 import { CONTACTED_STATUSES } from "./leads";
 import { OUTCOME_BY_ID } from "./outcomes";
+import { reopenTasksSettledBy, settleTasksForCall } from "./tasks";
 
 export type LogCallInput = {
   leadId: string;
@@ -19,8 +20,20 @@ export type CallRow = Activity & {
   lead: Pick<Lead, "id" | "businessName" | "category" | "city" | "neighborhood" | "phone" | "websiteStatus">;
 };
 
-/** Log a call: one CALL activity + the lead's status and phone/DNC flags, in one transaction. */
-export async function logCall(input: LogCallInput): Promise<{ lead: Lead; activity: Activity }> {
+export type LogCallResult = {
+  lead: Lead;
+  activity: Activity;
+  /** open tasks on the lead that this call completed or skipped */
+  tasksSettled: number;
+  /** the call task created for a CALLBACK with a time */
+  taskCreated: Task | null;
+};
+
+/**
+ * Log a call: one CALL activity + the lead's status and phone/DNC flags, in one transaction.
+ * Also settles the lead's open tasks and, for a timed CALLBACK, schedules a call task.
+ */
+export async function logCall(input: LogCallInput): Promise<LogCallResult> {
   const def = OUTCOME_BY_ID[input.outcome];
   if (!def) throw new Error("Invalid outcome");
   const now = new Date();
@@ -54,7 +67,23 @@ export async function logCall(input: LogCallInput): Promise<{ lead: Lead; activi
     if (def.id === "DO_NOT_CALL") data.doNotCall = true;
 
     const updated = await tx.lead.update({ where: { id: lead.id }, data });
-    return { lead: updated, activity };
+
+    const tasksSettled = await settleTasksForCall(tx, lead.id, activity.id, { outcome: def.id, connected: def.connected }, now);
+    const taskCreated =
+      def.id === "CALLBACK" && activity.callbackAt
+        ? await tx.task.create({
+            data: {
+              leadId: lead.id,
+              type: "CALL",
+              priority: "HIGH",
+              dueAt: activity.callbackAt,
+              note: "Callback requested",
+              sourceActivityId: activity.id,
+            },
+          })
+        : null;
+
+    return { lead: updated, activity, tasksSettled, taskCreated };
   });
 }
 
@@ -88,6 +117,8 @@ export async function removeActivity(activityId: string): Promise<{ lead: Lead; 
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     });
     const reverted = latest?.id === act.id && act.fromStatus !== null;
+    // tasks this call completed go back to scheduled; tasks it created (callbacks) cascade-delete with it
+    await reopenTasksSettledBy(tx, act.id);
     await tx.activity.delete({ where: { id: act.id } });
 
     const calls = await tx.activity.findMany({

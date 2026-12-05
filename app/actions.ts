@@ -1,10 +1,20 @@
 "use server";
 
-import type { Activity, CallOutcome, CrmStatus, Lead } from "@prisma/client";
+import type { Activity, CallOutcome, CrmStatus, Lead, Task, TaskPriority, TaskStatus, TaskType } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { changeStatus, leadActivity, logCall, removeActivity, setLeadFlags } from "@/lib/activity";
+import { changeStatus, leadActivity, logCall, removeActivity, setLeadFlags, type LogCallResult } from "@/lib/activity";
 import { CRM_STATUSES } from "@/lib/leads";
 import { MAX_CALL_SECONDS, OUTCOME_IDS } from "@/lib/outcomes";
+import { MAX_TASK_NOTE, TASK_PRIORITIES, TASK_TYPES } from "@/lib/task-meta";
+import {
+  TaskError,
+  createTask,
+  deleteTasks,
+  ensureCallTasks,
+  leadOpenTasks,
+  rescheduleTasks,
+  setTasksStatus,
+} from "@/lib/tasks";
 
 // Local-first single-user MVP: no auth layer yet. Inputs are still validated because
 // Server Actions are reachable by direct POST.
@@ -31,7 +41,7 @@ export async function logCallOutcome(
   id: string,
   outcome: CallOutcome,
   opts: { durationSec?: number | null; callbackAt?: string | null } = {},
-): Promise<{ lead: Lead; activity: Activity }> {
+): Promise<LogCallResult> {
   assertId(id);
   if (!OUTCOME_IDS.includes(outcome)) throw new Error("Invalid outcome");
 
@@ -90,10 +100,64 @@ export async function listLeads(): Promise<Lead[]> {
   return prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } });
 }
 
-/** Bulk action: move selected leads into the call queue. */
-export async function queueLeads(ids: string[]): Promise<number> {
+function assertIds(ids: unknown): asserts ids is string[] {
   if (!Array.isArray(ids) || ids.length === 0 || ids.length > MAX_BULK) throw new Error("Invalid selection");
   ids.forEach(assertId);
+}
+
+/** Bulk action: move selected leads into the call queue. Each gets a call task due now (see ensureCallTasks). */
+export async function queueLeads(ids: string[]): Promise<{ queued: number; tasks: number }> {
+  assertIds(ids);
   const res = await prisma.lead.updateMany({ where: { id: { in: ids } }, data: { crmStatus: "QUEUED" } });
-  return res.count;
+  const tasks = await ensureCallTasks(ids);
+  return { queued: res.count, tasks };
+}
+
+// ── Tasks ─────────────────────────────────────────────────────────
+
+/** A due time from the client: must be a real date within a year either side of now. */
+function parseDue(iso: unknown): Date {
+  if (typeof iso !== "string") throw new Error("Invalid due time");
+  const d = new Date(iso);
+  const now = Date.now();
+  if (Number.isNaN(d.getTime()) || Math.abs(d.getTime() - now) > 366 * 86_400_000) throw new Error("Invalid due time");
+  return d;
+}
+
+export async function addTask(
+  leadId: string,
+  input: { type: TaskType; dueAt: string; priority?: TaskPriority; note?: string | null },
+): Promise<Task> {
+  assertId(leadId);
+  if (!TASK_TYPES.some((t) => t.id === input?.type)) throw new Error("Invalid task type");
+  if (input.priority !== undefined && !TASK_PRIORITIES.includes(input.priority)) throw new Error("Invalid priority");
+  if (input.note !== undefined && input.note !== null && (typeof input.note !== "string" || input.note.length > MAX_TASK_NOTE))
+    throw new Error("Invalid note");
+  try {
+    return await createTask({ leadId, type: input.type, dueAt: parseDue(input.dueAt), priority: input.priority, note: input.note });
+  } catch (e) {
+    // TaskError messages are written for the user; anything else stays generic
+    throw new Error(e instanceof TaskError ? e.message : "Couldn't add task");
+  }
+}
+
+export async function updateTasksStatus(ids: string[], status: TaskStatus): Promise<number> {
+  assertIds(ids);
+  if (!["SCHEDULED", "COMPLETED", "SKIPPED"].includes(status)) throw new Error("Invalid task status");
+  return setTasksStatus(ids, status);
+}
+
+export async function rescheduleTasksTo(ids: string[], dueAt: string): Promise<number> {
+  assertIds(ids);
+  return rescheduleTasks(ids, parseDue(dueAt));
+}
+
+export async function removeTasks(ids: string[]): Promise<number> {
+  assertIds(ids);
+  return deleteTasks(ids);
+}
+
+export async function getLeadTasks(leadId: string): Promise<Task[]> {
+  assertId(leadId);
+  return leadOpenTasks(leadId);
 }

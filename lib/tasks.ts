@@ -1,0 +1,171 @@
+/**
+ * Task queue: call tasks (callbacks, queued leads) and manual action items. Server-only.
+ * Calls logged through lib/activity.ts complete or skip tasks via settleTasksForCall().
+ */
+import type { Lead, Prisma, Task, TaskPriority, TaskStatus, TaskType } from "@prisma/client";
+import { prisma } from "./db";
+import { compareTasks, endOfDay } from "./task-meta";
+
+export type TaskRow = Task & {
+  lead: Pick<
+    Lead,
+    "id" | "businessName" | "category" | "city" | "neighborhood" | "phone" | "opportunityScore" | "doNotCall" | "crmStatus" | "websiteStatus"
+  >;
+};
+
+const LEAD_SELECT = {
+  id: true,
+  businessName: true,
+  category: true,
+  city: true,
+  neighborhood: true,
+  phone: true,
+  opportunityScore: true,
+  doNotCall: true,
+  crmStatus: true,
+  websiteStatus: true,
+} as const;
+
+type Tx = Prisma.TransactionClient;
+
+export class TaskError extends Error {}
+
+export type NewTask = {
+  leadId: string;
+  type: TaskType;
+  dueAt: Date;
+  priority?: TaskPriority;
+  note?: string | null;
+};
+
+export async function createTask(input: NewTask): Promise<Task> {
+  const lead = await prisma.lead.findUniqueOrThrow({ where: { id: input.leadId } });
+  if (input.type === "CALL" && lead.doNotCall) throw new TaskError("This lead is marked do-not-call");
+  return prisma.task.create({
+    data: {
+      leadId: lead.id,
+      type: input.type,
+      dueAt: input.dueAt,
+      priority: input.priority ?? "MEDIUM",
+      note: input.note?.trim() || null,
+    },
+  });
+}
+
+/**
+ * Settle a lead's open tasks after a call is logged (runs inside logCall's transaction).
+ * - Do not call: every open task on the lead is skipped.
+ * - Reached someone: every open call task is completed.
+ * - Not reached: call tasks due by the end of today are completed (the attempt was made).
+ * Each settled task remembers the call, so undoing the call reopens it.
+ */
+export async function settleTasksForCall(
+  tx: Tx,
+  leadId: string,
+  activityId: string,
+  call: { outcome: string; connected: boolean },
+  now: Date,
+): Promise<number> {
+  const settle = { completedAt: now, completedByActivityId: activityId };
+  if (call.outcome === "DO_NOT_CALL") {
+    const r = await tx.task.updateMany({
+      where: { leadId, status: "SCHEDULED" },
+      data: { ...settle, status: "SKIPPED" },
+    });
+    return r.count;
+  }
+  const r = await tx.task.updateMany({
+    where: {
+      leadId,
+      status: "SCHEDULED",
+      type: "CALL",
+      ...(call.connected ? {} : { dueAt: { lte: new Date(endOfDay(now.getTime())) } }),
+    },
+    data: { ...settle, status: "COMPLETED" },
+  });
+  return r.count;
+}
+
+/** Undoing a call: tasks it settled go back to scheduled. (Tasks it created are deleted by the FK cascade.) */
+export async function reopenTasksSettledBy(tx: Tx, activityId: string): Promise<number> {
+  const r = await tx.task.updateMany({
+    where: { completedByActivityId: activityId },
+    data: { status: "SCHEDULED", completedAt: null, completedByActivityId: null },
+  });
+  return r.count;
+}
+
+export async function setTasksStatus(ids: string[], status: TaskStatus): Promise<number> {
+  const r = await prisma.task.updateMany({
+    where: { id: { in: ids } },
+    data:
+      status === "SCHEDULED"
+        ? { status, completedAt: null, completedByActivityId: null }
+        : { status, completedAt: new Date(), completedByActivityId: null },
+  });
+  return r.count;
+}
+
+/** Move tasks to a new due time; finished tasks are reopened. */
+export async function rescheduleTasks(ids: string[], dueAt: Date): Promise<number> {
+  const r = await prisma.task.updateMany({
+    where: { id: { in: ids } },
+    data: { dueAt, status: "SCHEDULED", completedAt: null, completedByActivityId: null },
+  });
+  return r.count;
+}
+
+export async function deleteTasks(ids: string[]): Promise<number> {
+  const r = await prisma.task.deleteMany({ where: { id: { in: ids } } });
+  return r.count;
+}
+
+/** Leads added to the call queue get a call task due now, unless they already have one open or are do-not-call. */
+export async function ensureCallTasks(leadIds: string[], now = new Date()): Promise<number> {
+  const [leads, open] = await Promise.all([
+    prisma.lead.findMany({ where: { id: { in: leadIds }, doNotCall: false }, select: { id: true } }),
+    prisma.task.findMany({
+      where: { leadId: { in: leadIds }, status: "SCHEDULED", type: "CALL" },
+      select: { leadId: true },
+    }),
+  ]);
+  const has = new Set(open.map((t) => t.leadId));
+  const data = leads
+    .filter((l) => !has.has(l.id))
+    .map((l) => ({ leadId: l.id, type: "CALL" as const, dueAt: now, note: "Queued for a call" }));
+  if (data.length === 0) return 0;
+  const r = await prisma.task.createMany({ data });
+  return r.count;
+}
+
+/** Tasks page: every open task plus what was finished in the last 14 days. */
+export async function listTasks(now = Date.now()): Promise<TaskRow[]> {
+  return prisma.task.findMany({
+    where: {
+      OR: [{ status: "SCHEDULED" }, { completedAt: { gte: new Date(now - 14 * 86_400_000) } }],
+    },
+    orderBy: { dueAt: "asc" },
+    take: 2000,
+    include: { lead: { select: LEAD_SELECT } },
+  });
+}
+
+export async function leadOpenTasks(leadId: string): Promise<Task[]> {
+  return prisma.task.findMany({
+    where: { leadId, status: "SCHEDULED" },
+    orderBy: [{ dueAt: "asc" }, { id: "asc" }],
+  });
+}
+
+/** Focus mode queue: open tasks due by the end of today, in work order. Do-not-call leads' call tasks are left out. */
+export async function focusQueue(now = Date.now()): Promise<TaskRow[]> {
+  const tasks = await prisma.task.findMany({
+    where: { status: "SCHEDULED", dueAt: { lte: new Date(endOfDay(now)) } },
+    include: { lead: { select: LEAD_SELECT } },
+  });
+  return tasks.filter((t) => !(t.type === "CALL" && t.lead.doNotCall)).sort((a, b) => compareTasks(a, b, now));
+}
+
+export async function dueTaskCount(now = Date.now()): Promise<number> {
+  return prisma.task.count({ where: { status: "SCHEDULED", dueAt: { lte: new Date(endOfDay(now)) } } });
+}

@@ -16,7 +16,8 @@
     "check:helpers": "tsx scripts/check-helpers.ts",
     "scrape": "tsx scripts/scrape.ts",
     "db:verify-ingest": "tsx scripts/verify-ingest.ts",
-    "db:verify-activity": "tsx scripts/verify-activity.ts"
+    "db:verify-activity": "tsx scripts/verify-activity.ts",
+    "db:verify-tasks": "tsx scripts/verify-tasks.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

@@ -35,6 +35,8 @@ type Props = {
   activeId: string | null;
   /** leads inserted/updated by the last scrape, flagged with a "New" tag */
   recentIds: Set<string>;
+  /** rows shown faded (focus mode: leads already worked) */
+  dimIds?: Set<string>;
   onOpen: (id: string) => void;
   onStatusChange: (id: string, status: CrmStatus) => void;
   now: number;
@@ -52,6 +54,7 @@ export function LeadsTable({
   onToggleAll,
   activeId,
   recentIds,
+  dimIds,
   onOpen,
   onStatusChange,
   now,
@@ -124,6 +127,7 @@ export function LeadsTable({
                   "group/row h-9 cursor-pointer transition-colors [&>td]:border-b [&>td]:border-border",
                   "hover:bg-zinc-50 dark:hover:bg-zinc-900/60",
                   isSelected && "bg-blue-50/60 dark:bg-blue-500/5",
+                  dimIds?.has(l.id) && !isActive && "opacity-45",
                   isActive &&
                     "bg-blue-50 shadow-[inset_2px_0_0_0_var(--color-blue-600)] hover:bg-blue-50 dark:bg-blue-500/10 dark:hover:bg-blue-500/10",
                 )}
