@@ -8,6 +8,7 @@ import { prisma } from "./db";
 import { normalizePhone } from "./phone";
 import { computeOpportunityScore } from "./scoring";
 import { classifyWebsite } from "./website-checker";
+import { serializeHours, type WeeklyHours } from "./hours";
 import { discoverLeads, type ProviderId, type RawBusiness, type ScrapeProgress } from "./scraper";
 
 export type ScrapeJobInput = {
@@ -162,13 +163,23 @@ export async function ingestResults(
         ...(existing.phone ? {} : { phone }),
         ...(existing.address ? {} : r.address ? { address: r.address } : {}),
       };
-      const changed = (Object.keys(fresh) as (keyof typeof fresh)[]).some((k) => existing[k] !== fresh[k]);
+      // scraped hours refresh Google-sourced hours, never hours the user typed in
+      const hours = serializeHours(r.openingHours ?? null);
+      const hoursChanged = hours !== null && existing.hoursSource !== "MANUAL" && hours !== existing.openingHours;
+      const changed =
+        hoursChanged || (Object.keys(fresh) as (keyof typeof fresh)[]).some((k) => existing[k] !== fresh[k]);
       breakdown[r.websiteStatus]++;
       if (!changed) {
         skipped++;
         continue;
       }
-      await prisma.lead.update({ where: { id: existing.id }, data: fresh }); // crmStatus/callNotes untouched
+      await prisma.lead.update({
+        where: { id: existing.id },
+        data: {
+          ...fresh,
+          ...(hoursChanged ? { openingHours: hours, hoursSource: "GOOGLE" as const, hoursUpdatedAt: new Date() } : {}),
+        },
+      }); // crmStatus/callNotes untouched
       updatedIds.push(existing.id);
       continue;
     }
@@ -188,6 +199,7 @@ export async function ingestResults(
         rating: r.rating,
         reviewCount: r.reviewCount,
         opportunityScore: computeOpportunityScore({ ...r, phone: r.phoneE164 }),
+        ...hoursData(r.openingHours),
       },
     });
     breakdown[r.websiteStatus]++;
@@ -203,4 +215,9 @@ export async function ingestResults(
     insertedIds,
     updatedIds,
   };
+}
+
+function hoursData(h: WeeklyHours | null | undefined) {
+  const openingHours = serializeHours(h ?? null);
+  return openingHours ? { openingHours, hoursSource: "GOOGLE" as const, hoursUpdatedAt: new Date() } : {};
 }

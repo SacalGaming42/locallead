@@ -3,7 +3,10 @@
 import type { Activity, CallOutcome, CrmStatus, Lead, Task, TaskPriority, TaskStatus, TaskType } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { changeStatus, leadActivity, logCall, removeActivity, setLeadFlags, type LogCallResult } from "@/lib/activity";
+import { isWeeklyHours, type WeeklyHours } from "@/lib/hours";
+import { refreshLeadHours, setManualHours } from "@/lib/lead-hours";
 import { CRM_STATUSES } from "@/lib/leads";
+import { ScrapeBlockedError } from "@/lib/scraper";
 import { MAX_CALL_SECONDS, OUTCOME_IDS } from "@/lib/outcomes";
 import { MAX_TASK_NOTE, TASK_PRIORITIES, TASK_TYPES } from "@/lib/task-meta";
 import {
@@ -160,4 +163,25 @@ export async function removeTasks(ids: string[]): Promise<number> {
 export async function getLeadTasks(leadId: string): Promise<Task[]> {
   assertId(leadId);
   return leadOpenTasks(leadId);
+}
+
+// ── Opening hours ─────────────────────────────────────────────────
+
+export type HoursResult = { lead: Lead; tasksMoved: number };
+
+/** Hours typed in the cockpit (null clears them). Open call tasks outside the new hours move to the next opening. */
+export async function saveLeadHours(leadId: string, hours: WeeklyHours | null): Promise<HoursResult> {
+  assertId(leadId);
+  if (hours !== null && !isWeeklyHours(hours)) throw new Error("Invalid opening hours");
+  return setManualHours(leadId, hours);
+}
+
+/** Read the lead's hours from its Google listing (Places API when a key is set, else the Maps page). */
+export async function fetchLeadHours(leadId: string): Promise<HoursResult & { found: boolean }> {
+  assertId(leadId);
+  try {
+    return await refreshLeadHours(leadId);
+  } catch (e) {
+    throw new Error(e instanceof ScrapeBlockedError ? e.message : "Couldn't read hours from Google Maps");
+  }
 }

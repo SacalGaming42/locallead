@@ -19,6 +19,7 @@ import {
   dueGroup,
   duePresets,
   formatDue,
+  formatDueInline,
 } from "@/lib/task-meta";
 
 type Loaded = {
@@ -85,11 +86,11 @@ export function LeadTasks({
 
   const items = state.key.startsWith(`${leadId}:`) ? state.items : null;
 
-  async function act(fn: () => Promise<unknown>, msg: string) {
+  async function act<T>(fn: () => Promise<T>, msg: string | ((result: T) => string)) {
     setBusy(true);
     try {
-      await fn();
-      toast.success(msg);
+      const result = await fn();
+      toast.success(typeof msg === "string" ? msg : msg(result));
       setLocal((n) => n + 1);
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "Couldn't update task");
@@ -107,7 +108,14 @@ export function LeadTasks({
           dueAt: at.toISOString(),
           note: note.trim() || null,
         }),
-      `Task added · due ${label.toLowerCase()}`,
+      // call tasks may have been moved into opening hours on the server: report the real due time
+      (task) => {
+        const formOpenedAt = presets[0]?.at.getTime();
+        const moved = new Date(task.dueAt).getTime() !== at.getTime();
+        return moved && formOpenedAt
+          ? `Task added · due ${formatDueInline(task.dueAt, formOpenedAt)}, the next opening time`
+          : `Task added · due ${label.toLowerCase()}`;
+      },
     );
     setAdding(false);
     setNote("");

@@ -6,7 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { WEBSITE_STATUSES, websiteLabel } from "@/lib/leads";
-import type { Filters } from "@/lib/filters";
+import type { Filters, HoursState } from "@/lib/filters";
 import { WebsiteDot } from "./badges";
 
 const WEBSITE_FILTER_LABEL: Record<WebsiteStatus, string> = {
@@ -16,6 +16,12 @@ const WEBSITE_FILTER_LABEL: Record<WebsiteStatus, string> = {
   HTTP_NO_SSL: "No SSL (http)",
   ACTIVE: websiteLabel("ACTIVE", null),
 };
+
+const HOURS_OPTIONS: { id: HoursState; label: string; dot: string }[] = [
+  { id: "open", label: "Open now", dot: "bg-emerald-500" },
+  { id: "closed", label: "Closed now", dot: "bg-zinc-300 dark:bg-zinc-600" },
+  { id: "unknown", label: "Hours unknown", dot: "border border-dashed border-zinc-400 bg-transparent" },
+];
 
 const RATING_OPTIONS = [
   { value: 0, label: "Any" },
@@ -30,7 +36,12 @@ type Props = {
   onReset: () => void;
   isDefault: boolean;
   options: { categories: string[]; areas: string[] };
-  counts: { categories: Record<string, number>; areas: Record<string, number>; websiteStatuses: Record<string, number> };
+  counts: {
+    categories: Record<string, number>;
+    areas: Record<string, number>;
+    websiteStatuses: Record<string, number>;
+    hoursStates: Record<string, number>;
+  };
 };
 
 function toggle<T>(list: T[], value: T): T[] {
@@ -106,6 +117,23 @@ export function FilterRail({ filters, onChange, onReset, isDefault, options, cou
       </div>
 
       <div className="flex-1 overflow-y-auto">
+        <Section
+          title="Opening hours"
+          action={filters.hoursStates.length > 0 && <ClearLink onClick={() => set("hoursStates", [])} />}
+        >
+          {HOURS_OPTIONS.map((o) => (
+            <CheckRow
+              key={o.id}
+              id={`hours-${o.id}`}
+              checked={filters.hoursStates.includes(o.id)}
+              onToggle={() => set("hoursStates", toggle(filters.hoursStates, o.id))}
+              label={o.label}
+              count={counts.hoursStates[o.id] ?? 0}
+              leading={<span className={cn("size-2 shrink-0 rounded-full", o.dot)} />}
+            />
+          ))}
+        </Section>
+
         <Section
           title="Website status"
           action={filters.websiteStatuses.length > 0 && <ClearLink onClick={() => set("websiteStatuses", [])} />}

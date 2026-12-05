@@ -33,9 +33,11 @@ import {
   type SortKey,
   type SortState,
 } from "@/lib/filters";
+import { formatWhen, hoursInfo, parseStoredHours, snapToOpen } from "@/lib/hours";
 import { CRM_LABELS, STATUS_TABS, leadsToCsv, type StatusTab } from "@/lib/leads";
 import { OUTCOMES, OUTCOME_BY_ID, callbackPresets } from "@/lib/outcomes";
-import { CockpitDrawer } from "./cockpit-drawer";
+import type { HoursInfo } from "./badges";
+import { CockpitDrawer, type CallbackPreset } from "./cockpit-drawer";
 import { FilterRail } from "./filter-rail";
 import { LeadsTable } from "./leads-table";
 import { TopBar } from "./top-bar";
@@ -95,7 +97,7 @@ export function Dashboard({
     return focusLeadIds?.find((id) => initialLeads.some((l) => l.id === id)) ?? null;
   });
   const [timer, setTimer] = useState<CallTimer>(IDLE_TIMER);
-  const [pickerPresets, setPickerPresets] = useState<{ label: string; at: Date }[] | null>(null);
+  const [pickerPresets, setPickerPresets] = useState<CallbackPreset[] | null>(null);
   const [activityKey, setActivityKey] = useState(0);
   const bumpActivity = useCallback(() => setActivityKey((k) => k + 1), []);
 
@@ -107,17 +109,26 @@ export function Dashboard({
   }, []);
   const lastIndex = useRef(0);
 
+  // live clock for "open now" (the server's `now` is the page-load time)
+  const [clock, setClock] = useState(now);
+  useEffect(() => {
+    const id = setInterval(() => setClock(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
   // ── Derived data (all client-side, instant) ────────────────────
+  const hours = useMemo(() => new Map<string, HoursInfo>(leads.map((l) => [l.id, hoursInfo(l.openingHours, clock)])), [leads, clock]);
+  const hoursOf = useCallback((l: Lead) => hours.get(l.id)?.state ?? "unknown", [hours]);
   const options = useMemo(() => facetOptions(leads), [leads]);
-  const counts = useMemo(() => facetCounts(leads, filters, tab), [leads, filters, tab]);
+  const counts = useMemo(() => facetCounts(leads, filters, tab, hoursOf), [leads, filters, tab, hoursOf]);
   const rows = useMemo(() => {
     if (focusLeadIds) {
       // focus mode ignores filters: the queue order is the work order
       const byId = new Map(leads.map((l) => [l.id, l]));
       return focusLeadIds.map((id) => byId.get(id)).filter((l): l is Lead => !!l);
     }
-    return sortLeads(applyFilters(leads, filters, tab), sort);
-  }, [leads, filters, tab, sort, focusLeadIds]);
+    return sortLeads(applyFilters(leads, filters, tab, hoursOf), sort);
+  }, [leads, filters, tab, sort, focusLeadIds, hoursOf]);
 
   const activeLead = activeId ? (leads.find((l) => l.id === activeId) ?? null) : null;
   const activeIndex = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
@@ -173,7 +184,15 @@ export function Dashboard({
     async (id: string, outcome: CallOutcome, callbackAt?: Date) => {
       const def = OUTCOME_BY_ID[outcome];
       if (outcome === "CALLBACK" && !callbackAt) {
-        setPickerPresets(callbackPresets());
+        // presets that fall outside the lead's opening hours show where they'll land instead
+        const h = parseStoredHours(leads.find((l) => l.id === id)?.openingHours);
+        const nowMs = Date.now();
+        setPickerPresets(
+          callbackPresets().map((p) => {
+            const at = snapToOpen(h, p.at);
+            return at.getTime() === p.at.getTime() ? p : { ...p, at, movedTo: formatWhen(at.getTime(), nowMs) };
+          }),
+        );
         return;
       }
       const durationSec =
@@ -194,7 +213,7 @@ export function Dashboard({
         setTimer(IDLE_TIMER);
         bumpActivity();
         const parts = [def.status ? `Status → ${CRM_LABELS[def.status]}` : "Phone marked as wrong"];
-        if (taskCreated) parts.push("callback task scheduled");
+        if (taskCreated) parts.push(`callback ${formatWhen(new Date(taskCreated.dueAt).getTime(), Date.now())}`);
         else if (tasksSettled > 0)
           parts.push(`${tasksSettled} task${tasksSettled === 1 ? "" : "s"} ${outcome === "DO_NOT_CALL" ? "skipped" : "done"}`);
         toast.success(`Logged: ${def.short}`, {
@@ -491,6 +510,7 @@ export function Dashboard({
             dimIds={focusLeadIds ? focusDone : undefined}
             onOpen={setActiveId}
             onStatusChange={changeStatus}
+            hours={hours}
             now={now}
             emptyState={
               focusLeadIds ? (
@@ -543,6 +563,12 @@ export function Dashboard({
           onPhoneOk={() => flag(activeLead.id, () => markPhoneOk(activeLead.id), "Phone marked OK")}
           focus={!!focusLeadIds && activeIndex >= 0}
           onTasksLoaded={onTasksLoaded}
+          hours={hours.get(activeLead.id)}
+          clock={clock}
+          onLeadUpdated={(lead) => {
+            replaceLead(lead);
+            bumpActivity(); // hours changes can move open call tasks
+          }}
         />
       )}
     </div>

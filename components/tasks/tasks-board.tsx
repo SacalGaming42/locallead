@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { hoursInfo, snapCallTime } from "@/lib/hours";
 import { areaLabel } from "@/lib/leads";
 import { formatDateTime } from "@/lib/outcomes";
 import {
@@ -42,6 +43,7 @@ import {
   duePresets,
   endOfDay,
   formatDue,
+  formatDueInline,
   startOfDay,
   wasOnTime,
   type DueGroup,
@@ -183,11 +185,20 @@ export function TasksBoard({ initialTasks, now }: { initialTasks: TaskRow[]; now
   }
 
   function reschedule(ids: string[], at: Date, label: string) {
+    // call tasks land inside their lead's opening hours (same rule the server applies)
+    const dueFor = (t: TaskRow) => (t.type === "CALL" ? snapCallTime(t.lead.openingHours, at) : at);
+    const idSet = new Set(ids);
+    const moved = tasks.filter((t) => idSet.has(t.id) && dueFor(t).getTime() !== at.getTime());
+    const message = (n: number) => {
+      if (moved.length === 0) return `${plural(n)} moved to ${label.toLowerCase()}`;
+      if (n === 1) return `Task moved to ${formatDueInline(dueFor(moved[0]), now)}, the next opening time`;
+      return `${plural(n)} moved to ${label.toLowerCase()}; ${moved.length} shifted into opening hours`;
+    };
     return run(
       ids,
-      (t) => ({ ...t, dueAt: at, status: "SCHEDULED", completedAt: null, completedByActivityId: null }),
+      (t) => ({ ...t, dueAt: dueFor(t), status: "SCHEDULED", completedAt: null, completedByActivityId: null }),
       () => rescheduleTasksTo(ids, at.toISOString()),
-      (n) => `${plural(n)} moved to ${label.toLowerCase()}`,
+      message,
     );
   }
 
@@ -220,6 +231,7 @@ export function TasksBoard({ initialTasks, now }: { initialTasks: TaskRow[]; now
     const Icon = t.type === "CALL" ? Phone : ListTodo;
     const late = new Date(t.dueAt).getTime() < now;
     const blocked = t.type === "CALL" && t.lead.doNotCall;
+    const hours = t.type === "CALL" && !blocked ? hoursInfo(t.lead.openingHours, now) : null;
     return (
       <li key={t.id} className="group flex h-10 items-center gap-2 border-b border-border px-3 text-[13px] hover:bg-muted/40">
         <Checkbox checked={selected.has(t.id)} onCheckedChange={() => toggle(t.id)} aria-label={`Select task for ${t.lead.businessName}`} />
@@ -245,6 +257,14 @@ export function TasksBoard({ initialTasks, now }: { initialTasks: TaskRow[]; now
           {blocked && (
             <span className="shrink-0 rounded bg-rose-100 px-1.5 py-px text-[10px] font-medium text-rose-800 dark:bg-rose-500/15 dark:text-rose-300">
               Do not call
+            </span>
+          )}
+          {hours?.state === "closed" && (
+            <span
+              className="shrink-0 rounded bg-zinc-100 px-1.5 py-px text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
+              suppressHydrationWarning
+            >
+              {hours.label}
             </span>
           )}
         </div>

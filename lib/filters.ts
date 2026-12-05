@@ -4,6 +4,11 @@
 import type { Lead, WebsiteStatus } from "@prisma/client";
 import { DEFAULT_WEBSITE_FILTER, STATUS_TABS, WEBSITE_SEVERITY, type StatusTab } from "./leads";
 
+/** A lead's opening state right now (computed by the caller from lib/hours.ts with a live clock). */
+export type HoursState = "open" | "closed" | "unknown";
+export type HoursOf = (lead: Lead) => HoursState;
+const UNKNOWN_HOURS: HoursOf = () => "unknown";
+
 export type Filters = {
   search: string;
   categories: string[]; // empty = any
@@ -11,6 +16,7 @@ export type Filters = {
   websiteStatuses: WebsiteStatus[]; // empty = any
   minReviews: number;
   minRating: number; // 0 = any
+  hoursStates: HoursState[]; // empty = any
 };
 
 export const DEFAULT_FILTERS: Filters = {
@@ -20,15 +26,16 @@ export const DEFAULT_FILTERS: Filters = {
   websiteStatuses: DEFAULT_WEBSITE_FILTER,
   minReviews: 0,
   minRating: 0,
+  hoursStates: [],
 };
 
-type Facet = "categories" | "areas" | "websiteStatuses" | "tab";
+type Facet = "categories" | "areas" | "websiteStatuses" | "hoursStates" | "tab";
 
 function norm(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
-function matches(lead: Lead, f: Filters, tab: StatusTab, skip?: Facet): boolean {
+function matches(lead: Lead, f: Filters, tab: StatusTab, hoursOf: HoursOf, skip?: Facet): boolean {
   if (skip !== "tab") {
     const statuses = STATUS_TABS.find((t) => t.id === tab)?.statuses;
     if (statuses && !statuses.includes(lead.crmStatus)) return false;
@@ -37,6 +44,7 @@ function matches(lead: Lead, f: Filters, tab: StatusTab, skip?: Facet): boolean 
   if (skip !== "areas" && f.areas.length && !f.areas.includes(lead.neighborhood ?? lead.city)) return false;
   if (skip !== "websiteStatuses" && f.websiteStatuses.length && !f.websiteStatuses.includes(lead.websiteStatus))
     return false;
+  if (skip !== "hoursStates" && f.hoursStates.length && !f.hoursStates.includes(hoursOf(lead))) return false;
   if (lead.reviewCount < f.minReviews) return false;
   if (f.minRating > 0 && (lead.rating === null || lead.rating < f.minRating)) return false;
   if (f.search.trim()) {
@@ -49,14 +57,14 @@ function matches(lead: Lead, f: Filters, tab: StatusTab, skip?: Facet): boolean 
   return true;
 }
 
-export function applyFilters(leads: Lead[], f: Filters, tab: StatusTab): Lead[] {
-  return leads.filter((l) => matches(l, f, tab));
+export function applyFilters(leads: Lead[], f: Filters, tab: StatusTab, hoursOf: HoursOf = UNKNOWN_HOURS): Lead[] {
+  return leads.filter((l) => matches(l, f, tab, hoursOf));
 }
 
-function countBy(leads: Lead[], f: Filters, tab: StatusTab, facet: Facet, key: (l: Lead) => string) {
+function countBy(leads: Lead[], f: Filters, tab: StatusTab, hoursOf: HoursOf, facet: Facet, key: (l: Lead) => string) {
   const counts: Record<string, number> = {};
   for (const l of leads) {
-    if (!matches(l, f, tab, facet)) continue;
+    if (!matches(l, f, tab, hoursOf, facet)) continue;
     const k = key(l);
     counts[k] = (counts[k] ?? 0) + 1;
   }
@@ -64,15 +72,16 @@ function countBy(leads: Lead[], f: Filters, tab: StatusTab, facet: Facet, key: (
 }
 
 /** Faceted counts: each facet's counts ignore that facet's own selection. */
-export function facetCounts(leads: Lead[], f: Filters, tab: StatusTab) {
+export function facetCounts(leads: Lead[], f: Filters, tab: StatusTab, hoursOf: HoursOf = UNKNOWN_HOURS) {
   return {
-    categories: countBy(leads, f, tab, "categories", (l) => l.category),
-    areas: countBy(leads, f, tab, "areas", (l) => l.neighborhood ?? l.city),
-    websiteStatuses: countBy(leads, f, tab, "websiteStatuses", (l) => l.websiteStatus),
+    categories: countBy(leads, f, tab, hoursOf, "categories", (l) => l.category),
+    areas: countBy(leads, f, tab, hoursOf, "areas", (l) => l.neighborhood ?? l.city),
+    websiteStatuses: countBy(leads, f, tab, hoursOf, "websiteStatuses", (l) => l.websiteStatus),
+    hoursStates: countBy(leads, f, tab, hoursOf, "hoursStates", hoursOf),
     tabs: Object.fromEntries(
       STATUS_TABS.map((t) => [
         t.id,
-        leads.filter((l) => matches(l, f, tab, "tab") && (!t.statuses || t.statuses.includes(l.crmStatus))).length,
+        leads.filter((l) => matches(l, f, tab, hoursOf, "tab") && (!t.statuses || t.statuses.includes(l.crmStatus))).length,
       ]),
     ) as Record<StatusTab, number>,
   };

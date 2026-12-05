@@ -39,10 +39,14 @@ import {
 import { formatPhone, toTelHref } from "@/lib/phone";
 import { buildScript, qualificationHeadline, scriptToText } from "@/lib/pitch";
 import { scoreReasons } from "@/lib/scoring";
-import { Kbd, RatingCell, ScorePill, WebsiteBadge } from "./badges";
+import { Kbd, OpenBadge, RatingCell, ScorePill, WebsiteBadge, type HoursInfo } from "./badges";
 import type { CallTimer } from "./dashboard";
+import { LeadHours } from "./lead-hours";
 import { LeadTasks } from "./lead-tasks";
 import { StatusSelect } from "./status-select";
+
+/** A callback time option. movedTo is set when the preset fell outside opening hours and was moved. */
+export type CallbackPreset = { label: string; at: Date; movedTo?: string };
 
 type Props = {
   lead: Lead;
@@ -51,7 +55,7 @@ type Props = {
   timer: CallTimer;
   onTimerToggle: () => void;
   onCallStart: () => void;
-  callbackPresets: { label: string; at: Date }[] | null;
+  callbackPresets: CallbackPreset[] | null;
   onPickCallback: (at: Date) => void;
   onCancelCallback: () => void;
   activityKey: number;
@@ -67,6 +71,11 @@ type Props = {
   /** focus mode: the drawer is working through the task queue */
   focus?: boolean;
   onTasksLoaded?: (leadId: string, tasks: Task[]) => void;
+  /** opening state right now (dashboard clock) */
+  hours?: HoursInfo;
+  clock: number;
+  /** a lead change made inside the drawer (opening hours) */
+  onLeadUpdated: (lead: Lead) => void;
 };
 
 async function copy(text: string, what: string) {
@@ -182,7 +191,7 @@ function CallbackPicker({
   onPick,
   onCancel,
 }: {
-  presets: { label: string; at: Date }[];
+  presets: CallbackPreset[];
   onPick: (at: Date) => void;
   onCancel: () => void;
 }) {
@@ -204,8 +213,12 @@ function CallbackPicker({
             size="lg"
             onClick={() => onPick(p.at)}
             className="h-9 justify-between bg-background"
+            title={p.movedTo ? `Closed then; moved to the next opening time (${p.movedTo})` : undefined}
           >
-            {p.label}
+            <span className="flex min-w-0 items-baseline gap-1.5">
+              <span className={cn(p.movedTo && "text-muted-foreground line-through")}>{p.label}</span>
+              {p.movedTo && <span className="truncate text-xs text-amber-700 dark:text-amber-400">→ {p.movedTo}</span>}
+            </span>
             <Kbd>{i + 1}</Kbd>
           </Button>
         ))}
@@ -340,6 +353,9 @@ export function CockpitDrawer({
   onPhoneOk,
   focus = false,
   onTasksLoaded,
+  hours,
+  clock,
+  onLeadUpdated,
 }: Props) {
   const script = useMemo(() => buildScript(lead), [lead]);
   const reasons = useMemo(() => scoreReasons(lead), [lead]);
@@ -412,6 +428,7 @@ export function CockpitDrawer({
                   {lead.address}
                   {lead.neighborhood ? ` (${areaLabel(lead)})` : ""}
                 </span>
+                {hours && hours.state !== "unknown" && <OpenBadge info={hours} />}
               </div>
             </div>
             <ScorePill score={lead.opportunityScore} className="h-6 min-w-11 text-xs" />
@@ -486,6 +503,11 @@ export function CockpitDrawer({
         {/* Tasks */}
         <section className="border-b border-border px-5 py-3">
           <LeadTasks leadId={lead.id} refreshKey={activityKey} doNotCall={lead.doNotCall} onLoaded={onTasksLoaded} />
+        </section>
+
+        {/* Opening hours */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadHours key={lead.id} lead={lead} info={hours} clock={clock} onUpdated={onLeadUpdated} />
         </section>
 
         {/* Qualification snapshot */}

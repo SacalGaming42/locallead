@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { areaLabel, timeAgo } from "@/lib/leads";
 import { formatPhone, toTelHref } from "@/lib/phone";
 import type { SortKey, SortState } from "@/lib/filters";
-import { RatingCell, ScorePill, WebsiteBadge } from "./badges";
+import { OpenDot, RatingCell, ScorePill, WebsiteBadge, type HoursInfo } from "./badges";
 import { StatusSelect } from "./status-select";
 
 type Column = { key: SortKey; label: string; className?: string; align?: "right" };
@@ -37,6 +37,8 @@ type Props = {
   recentIds: Set<string>;
   /** rows shown faded (focus mode: leads already worked) */
   dimIds?: Set<string>;
+  /** opening state per lead id (open now / closed / unknown), from the dashboard's live clock */
+  hours?: Map<string, HoursInfo>;
   onOpen: (id: string) => void;
   onStatusChange: (id: string, status: CrmStatus) => void;
   now: number;
@@ -55,6 +57,7 @@ export function LeadsTable({
   activeId,
   recentIds,
   dimIds,
+  hours,
   onOpen,
   onStatusChange,
   now,
@@ -163,24 +166,27 @@ export function LeadsTable({
                   <ScorePill score={l.opportunityScore} />
                 </td>
                 <td className="px-2 font-mono text-xs" onClick={stop}>
-                  {l.phone && l.doNotCall ? (
-                    <span className="text-rose-600 line-through decoration-rose-400 dark:text-rose-400" title="Do not call">
-                      {formatPhone(l.phone)}
-                    </span>
-                  ) : l.phone ? (
-                    <a
-                      href={toTelHref(l.phone)}
-                      title={l.phoneStatus === "WRONG" ? "Logged as a wrong number" : l.phoneStatus === "VERIFIED" ? "Verified" : undefined}
-                      className={cn(
-                        "text-blue-600 hover:underline dark:text-blue-400",
-                        l.phoneStatus === "WRONG" && "text-amber-600 line-through decoration-amber-400 dark:text-amber-400",
-                      )}
-                    >
-                      {formatPhone(l.phone)}
-                    </a>
-                  ) : (
-                    <span className="text-muted-foreground">No phone</span>
-                  )}
+                  <span className="flex items-center gap-1.5">
+                    {l.phone && l.doNotCall ? (
+                      <span className="text-rose-600 line-through decoration-rose-400 dark:text-rose-400" title="Do not call">
+                        {formatPhone(l.phone)}
+                      </span>
+                    ) : l.phone ? (
+                      <a
+                        href={toTelHref(l.phone)}
+                        title={l.phoneStatus === "WRONG" ? "Logged as a wrong number" : l.phoneStatus === "VERIFIED" ? "Verified" : undefined}
+                        className={cn(
+                          "text-blue-600 hover:underline dark:text-blue-400",
+                          l.phoneStatus === "WRONG" && "text-amber-600 line-through decoration-amber-400 dark:text-amber-400",
+                        )}
+                      >
+                        {formatPhone(l.phone)}
+                      </a>
+                    ) : (
+                      <span className="text-muted-foreground">No phone</span>
+                    )}
+                    <OpenDot info={hours?.get(l.id)} />
+                  </span>
                 </td>
                 <td className="px-2" onClick={stop}>
                   <StatusSelect value={l.crmStatus} onChange={(s) => onStatusChange(l.id, s)} />

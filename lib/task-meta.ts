@@ -92,3 +92,9 @@ export function formatDue(dueAt: Date | string, now: number): string {
   if (d.getTime() >= tomorrow && d.getTime() <= endOfDay(tomorrow)) return `Tomorrow ${time}`;
   return d.toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
+
+/** formatDue for use mid-sentence: "today 15:00", "tomorrow 10:00", "Mon 7 Dec, 09:00". */
+export function formatDueInline(dueAt: Date | string, now: number): string {
+  const s = formatDue(dueAt, now);
+  return /^(Today|Tomorrow) /.test(s) ? s[0].toLowerCase() + s.slice(1) : s;
+}

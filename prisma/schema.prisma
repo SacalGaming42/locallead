@@ -55,6 +55,12 @@ enum TaskPriority {
   LOW
 }
 
+/// Where a lead's opening hours came from. MANUAL hours are never overwritten by a re-scrape.
+enum HoursSource {
+  GOOGLE
+  MANUAL
+}
+
 enum CrmStatus {
   NEW
   QUEUED
@@ -89,6 +95,10 @@ model Lead {
   phoneVerifiedAt  DateTime?
   /// Set by the DO_NOT_CALL outcome. Blocks calling from the cockpit.
   doNotCall        Boolean       @default(false)
+  /// JSON weekly hours (see lib/hours.ts): 7 arrays (0 = Sunday) of [open, close] minutes. Null = unknown.
+  openingHours     String?
+  hoursSource      HoursSource?
+  hoursUpdatedAt   DateTime?
   activities       Activity[]
   tasks            Task[]
   createdAt        DateTime      @default(now())

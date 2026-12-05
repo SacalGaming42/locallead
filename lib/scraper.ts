@@ -4,6 +4,8 @@
  *  - "playwright": headless Chromium Google Maps scraper — default, zero-config.
  * Server-only.
  */
+import type { WeeklyHours } from "./hours";
+
 export type DiscoverOptions = {
   /** What to search for, e.g. "clinică dentară". */
   query: string;
@@ -28,6 +30,8 @@ export type RawBusiness = {
   googleMapsUrl: string;
   /** Google's own category label, e.g. "Dentist" (informational) */
   googleCategory?: string | null;
+  /** weekly opening hours when the listing shows them (lib/hours.ts) */
+  openingHours?: WeeklyHours | null;
 };
 
 export type ScrapeProgress = {
