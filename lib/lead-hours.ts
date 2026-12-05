@@ -2,6 +2,7 @@
  * Opening hours on leads: fetch from the listing (Places API details or the Maps page),
  * manual edits, and keeping open call tasks inside the hours. Server-only.
  */
+import { recordUsage } from "./api-usage";
 import type { Lead } from "@prisma/client";
 import { prisma } from "./db";
 import { hoursFromPlacesPeriods, serializeHours, snapCallTime, type PlacesPeriod, type WeeklyHours } from "./hours";
@@ -21,6 +22,7 @@ async function placesHours(placeId: string, apiKey: string): Promise<WeeklyHours
     headers: { "X-Goog-Api-Key": apiKey, "X-Goog-FieldMask": "regularOpeningHours" },
   });
   if (!res.ok) throw new Error(`Places API ${res.status}`);
+  await recordUsage("place-details-enterprise");
   const data = (await res.json()) as { regularOpeningHours?: { periods?: PlacesPeriod[] } };
   return hoursFromPlacesPeriods(data.regularOpeningHours?.periods);
 }

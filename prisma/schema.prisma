@@ -131,6 +131,7 @@ model Lead {
   activities       Activity[]
   tasks            Task[]
   enrollments      Enrollment[]
+  listItems        LeadListItem[]
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -245,4 +246,45 @@ model Enrollment {
 
   @@index([leadId, status])
   @@index([cadenceId, status])
+}
+
+/// A named, hand-picked set of leads (a static list). The table can be filtered by lists; a lead can be in many.
+model LeadList {
+  id        String         @id @default(uuid())
+  name      String
+  items     LeadListItem[]
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+}
+
+model LeadListItem {
+  listId  String
+  list    LeadList @relation(fields: [listId], references: [id], onDelete: Cascade)
+  leadId  String
+  lead    Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  addedAt DateTime @default(now())
+
+  @@id([listId, leadId])
+  @@index([leadId])
+}
+
+/// A saved prospecting view: filters, status tab, sort, columns and page size, as JSON (see lib/views.ts).
+model SavedView {
+  id        String   @id @default(uuid())
+  name      String
+  /// JSON ViewState
+  state     String
+  /// the view the Prospects page opens with (at most one)
+  isDefault Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// One billable Google API request (Places Text Search, Place Details), for the month-to-date cost meter (lib/places-cost.ts).
+model ApiUsage {
+  id        String   @id @default(uuid())
+  sku       String
+  createdAt DateTime @default(now())
+
+  @@index([sku, createdAt])
 }

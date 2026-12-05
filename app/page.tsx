@@ -4,7 +4,10 @@ import { prisma } from "@/lib/db";
 import { Dashboard } from "@/components/dashboard/dashboard";
 import { cadenceOptions } from "@/lib/cadences";
 import { activeProvider } from "@/lib/scraper";
+import { leadsByIds, queryLeads } from "@/lib/lead-query";
+import { defaultView, listViews } from "@/lib/lists";
 import { focusQueue } from "@/lib/tasks";
+import { DEFAULT_VIEW } from "@/lib/views";
 
 // Server Components render once per request (after connection()), so a single request
 // timestamp is stable. Passing it down keeps "2d ago" labels identical on server and client.
@@ -19,18 +22,30 @@ async function DashboardData({ searchParams }: { searchParams: SearchParams }) {
   // ?lead=<id> opens that lead's cockpit (links from Calls / Tasks); ?focus=1 works the due task queue
   const { lead, focus } = await searchParams;
   const now = requestTimestamp();
-  const [leads, queue, cadences] = await Promise.all([
-    prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } }),
+  const [saved, views, queue, cadences, activeLead] = await Promise.all([
+    defaultView(),
+    listViews(),
     focus === "1" ? focusQueue(now) : Promise.resolve(null),
     cadenceOptions(),
+    typeof lead === "string" && lead.length <= 64 ? prisma.lead.findUnique({ where: { id: lead } }) : Promise.resolve(null),
+  ]);
+  const view = saved?.state ?? DEFAULT_VIEW;
+  const focusIds = queue ? [...new Set(queue.map((t) => t.leadId))] : null;
+  const [initialPage, focusLeads] = await Promise.all([
+    queryLeads({ filters: view.filters, tab: view.tab, sort: view.sort, pageSize: view.pageSize, page: 0 }, now),
+    focusIds ? leadsByIds(focusIds) : Promise.resolve(null),
   ]);
   return (
     <Dashboard
-      initialLeads={leads}
+      initialPage={initialPage}
+      initialView={view}
+      initialViewId={saved?.id ?? null}
+      views={views}
       now={now}
       provider={activeProvider()}
-      initialActiveId={typeof lead === "string" ? lead : null}
+      initialActiveLead={activeLead}
       focus={queue ? queue.map((t) => ({ taskId: t.id, leadId: t.leadId })) : null}
+      focusLeads={focusLeads}
       cadences={cadences}
     />
   );

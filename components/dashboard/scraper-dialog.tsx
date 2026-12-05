@@ -1,13 +1,23 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WebsiteStatus } from "@prisma/client";
-import { AlertTriangle, CheckCircle2, Loader2, Radar, Square } from "lucide-react";
+import { AlertTriangle, CheckCircle2, CircleDollarSign, Loader2, Radar, Square } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { getPlacesUsage } from "@/app/actions";
+import {
+  PLACES_PRICES_CHECKED,
+  PLACES_PRICING_URL,
+  PLACES_SKUS,
+  estimate,
+  formatUsd,
+  textSearchRequests,
+  type MonthUsage,
+} from "@/lib/places-cost";
 import { WEBSITE_STATUSES, websiteLabel } from "@/lib/leads";
 import { AREA_PRESETS, CATEGORY_PRESETS, DEFAULT_CITY, MAX_LEADS_OPTIONS } from "@/lib/scrape-presets";
 import type { ScrapeSummary } from "@/lib/ingest";
@@ -86,6 +96,19 @@ export function ScraperDialog({
   const [summary, setSummary] = useState<ScrapeSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const [usage, setUsage] = useState<MonthUsage | null>(null);
+
+  // month-to-date Places requests, for the cost preview (re-read each time the dialog opens)
+  useEffect(() => {
+    if (!open || provider !== "places") return;
+    let live = true;
+    getPlacesUsage()
+      .then((u) => live && setUsage(u))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [open, provider, status]);
 
   const running = status === "running";
   const canRun = category.trim().length >= 2 && city.trim().length >= 2 && !running;
@@ -243,9 +266,14 @@ export function ScraperDialog({
                 ))}
               </div>
               {provider === "playwright" && (
-                <p className="text-[11px] text-muted-foreground">Roughly 3 seconds per listing ({maxResults} ≈ {Math.ceil((maxResults * 3) / 60)} min).</p>
+                <p className="text-[11px] text-muted-foreground">
+                  Roughly 3 seconds per listing ({maxResults} ≈ {Math.ceil((maxResults * 3) / 60)} min). No API cost: it
+                  reads Google Maps in a headless browser.
+                </p>
               )}
             </Field>
+
+            {provider === "places" && <CostPreview maxResults={maxResults} usage={usage} />}
 
             {error && (
               <div className="flex items-start gap-2 rounded-md border border-rose-500/30 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">
@@ -339,3 +367,39 @@ export function ScraperDialog({
     </Dialog>
   );
 }
+
+/** What this search will cost on the Places API, before it runs. */
+function CostPreview({ maxResults, usage }: { maxResults: number; usage: MonthUsage | null }) {
+  const sku = PLACES_SKUS["text-search-enterprise"];
+  const requests = textSearchRequests(maxResults);
+  const est = estimate("text-search-enterprise", requests, usage?.["text-search-enterprise"] ?? 0);
+  return (
+    <div className="space-y-1 rounded-md border border-border bg-muted/40 px-3 py-2 text-xs" aria-live="polite">
+      <div className="flex items-center gap-1.5 font-medium">
+        <CircleDollarSign className="size-3.5 text-muted-foreground" />
+        {usage === null
+          ? "Working out the cost…"
+          : est.billed === 0
+            ? "Free: inside this month's Google allowance"
+            : `About ${formatUsd(est.billed)} billed by Google`}
+      </div>
+      <p className="text-muted-foreground">
+        {requests} {sku.label} request{requests === 1 ? "" : "s"} ({TEXT_SEARCH_LABEL}) · list price {formatUsd(est.listCost)}
+        {usage !== null && (
+          <>
+            {" "}
+            · {est.freeLeft.toLocaleString("en-GB")} of {sku.freePerMonth.toLocaleString("en-GB")} free requests left this month
+          </>
+        )}
+      </p>
+      <p className="text-[11px] text-muted-foreground">
+        Google list prices as of {PLACES_PRICES_CHECKED}.{" "}
+        <a href={PLACES_PRICING_URL} target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+          Check current pricing
+        </a>
+      </p>
+    </div>
+  );
+}
+
+const TEXT_SEARCH_LABEL = "up to 20 places each";

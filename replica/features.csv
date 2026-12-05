@@ -13,18 +13,18 @@ Call opt-out per contact,dialer,must,yes,yes,"Respect ""do not call again"" | Ph
 Calls log page with filters,dialer,must,yes,yes,Filter by disposition/date/duration | Phase 5
 Google Maps local business search + import,discovery,must,yes,yes,Apollo shipped this in 2026 (60 results/search with rating/reviews/website). This IS our core; add website-status classification which Apollo lacks | LocalLead: scraper modal + Playwright/Places + website classifier
 Dynamic variables with fallbacks,email,must,yes,partial,Same engine powers call scripts ({{businessName}} {{reviewCount}} {{city}}) | LocalLead: cold-call script template
-CSV export with field picker,import/export,must,yes,partial,Already in CLAUDE.md spec | LocalLead: fixed columns
-Static lists (contacts/accounts),lists,must,yes,no,= our Call Queue and named lists
+CSV export with field picker,import/export,must,yes,partial,Phase 10: exports selected leads or every lead matching the filters (all pages); columns still fixed
+Static lists (contacts/accounts),lists,must,yes,yes,Phase 10: named lists; bulk add / remove; filter by list with counts
 Contact record page with tabs,records,must,yes,no,Our drawer covers this; add Activity + All fields tabs
 Inline field editing,records,must,yes,no,
 Activity timeline + log activity,records,must,yes,yes,Call log entries with disposition + timestamp | Phase 5
 Single stage per record + stage pipeline,records,must,yes,partial,"Already have crmStatus enum; make configurable | LocalLead: crmStatus enum, no pipeline view"
 Location filters (city / postal / radius),search,must,yes,no,City + neighborhood; radius could
 Filter rail with collapsible sections and include/exclude,search UI,must,yes,partial,"Category / city / website status / min reviews / min rating | LocalLead: rail exists; no exclude, not collapsible"
-Dense sortable data table with column picker,search UI,must,yes,partial,Add/remove/reorder/resize/freeze; persist per view | LocalLead: sortable dense table; no column picker
-Pagination (25/page) and result counts,search UI,must,yes,no,Server-side paging over SQLite
+Dense sortable data table with column picker,search UI,must,yes,yes,Phase 10: show / hide / reorder 14 columns, saved per view; no resize or freeze
+Pagination (25/page) and result counts,search UI,must,yes,yes,Phase 10: server-side pages of 25-200 with counts; J/K crosses pages
 Bulk select: page / all / N,search UI,must,yes,partial,Cap irrelevant locally but keep N-select | LocalLead: checkbox select; no select-all-N
-Bulk action bar (list / export / stage / owner),search UI,must,yes,partial,Owner irrelevant (single user) | LocalLead: queue + CSV export only
+Bulk action bar (list / export / stage / owner),search UI,must,yes,yes,Owner irrelevant (single user) | Phase 10: call queue / add to list / remove from list / cadence / CSV; select all matching
 Sequence with ordered steps,sequences,must,yes,yes,Phase 8: Cadence + CadenceStep; each step's task is created when the previous one is settled
 Step type: phone call (creates call task),sequences,must,yes,yes,Phase 8: CALL steps create call tasks
 Step type: action item / custom task,sequences,must,yes,yes,Phase 8: ACTION steps create action-item tasks (calls never settle them)
@@ -65,14 +65,14 @@ Async enrichment with pending state,enrichment,should,yes,no,Website health chec
 Bulk enrichment,enrichment,should,yes,no,Re-check website status for selected leads
 CSV import with field mapping,import/export,should,yes,no,Bring in leads from other directories
 CSV export of calls/tasks,integrations,should,no,partial,Calls CSV in Phase 5; tasks CSV not yet
-Lists hub,lists,should,yes,no,
+Lists hub,lists,should,yes,partial,Phase 10: lists in the filter rail with counts, rename and delete; no separate page
 Meeting outcome tracking (attended/no-show),meetings,should,yes,no,Simple field on meeting record
 Home page with onboarding checklist and widgets,navigation,should,yes,no,Today view: calls due
 Account record page,records,should,yes,no,For local SMB lead == business; merge with contact into one Lead record
 Auto stage transitions,records,should,yes,no,E.g. log 'No answer' x3 -> Unresponsive
 Custom fields (typed),records,should,yes,no,string/textarea/number/date/datetime/boolean
 Multiple phone numbers per record with type,records,should,yes,no,Maps phone + site phone + mobile from FB
-Saved searches (named filter sets),search,should,yes,no,Stored filter JSON; also serves as dynamic list
+Saved searches (named filter sets),search,should,yes,yes,Phase 10: saved views (filters + tab + sort + columns + page size); also serve as dynamic lists
 Industry / NAICS / SIC filters,search,should,yes,no,Our equivalent: Google place category
 Applied-filter breadcrumb chips,search UI,should,yes,no,Click chip to remove
 Total / Net new / Saved tabs,search UI,should,yes,no,Map to All / New (never contacted) / Worked
@@ -96,7 +96,7 @@ Re-run discovery on schedule to find new businesses,alerts,could,yes,no,Our vers
 Custom report builder,analytics,could,yes,no,
 Call transcripts,conversations,could,yes,no,Needs recording + speech-to-text (e.g. Whisper locally or a paid STT API)
 AI call summary (outcome/next steps/objections),conversations,could,yes,no,LLM over transcript; or over typed notes (cheaper)
-Credit ledger and per-action cost preview,credits,could,yes,no,Reuse as API-cost meter for Google Places calls
+Credit ledger and per-action cost preview,credits,could,yes,yes,Phase 10: Places API request ledger and month-to-date cost on the Data page
 Scheduled re-enrichment,data quality,could,yes,no,Periodic re-scrape of Maps listing + website check
 Deal custom fields,deals,could,yes,no,
 Caller ID selection,dialer,could,yes,no,Twilio
@@ -127,7 +127,7 @@ Calendar sync (Google/Outlook),meetings,could,yes,no,Google Calendar API
 Pre-meeting brief,meetings,could,yes,no,We already have qualification snapshot
 Files on record,records,could,yes,no,
 Phone DNC status,records,could,yes,no,Country-specific; Apollo dropped FR/CA screening in 2026
-Default saved view,search,could,yes,no,
+Default saved view,search,could,yes,yes,Phase 10: one view can open the Prospects page
 Company headcount range filter,search,could,yes,no,Not available from Maps; maybe manual field
 Keyword tag filters,search,could,yes,no,Free-text over name/category/notes
 Technographics filter,search,could,yes,no,Could detect CMS of existing site (Wix/WordPress) from health check
@@ -202,9 +202,9 @@ Callback later creates a dated call task,tasks,must,no,yes,fixes.md #1 | Phase 6
 Open-now filter from Google opening hours,dialer,must,no,yes,"Phase 7: hours from Maps panel / Places regularOpeningHours; Open now / Closed now / Unknown facet; table dot, cockpit badge + editor; npm run hours:fetch backfill"
 Callbacks and cadence steps only inside opening hours,tasks,should,no,yes,"Phase 7: callbacks, queued, added and rescheduled call tasks snap to the next opening (15 min closing buffer, DST-safe); focus queue puts open-now leads first. Phase 8: cadence call steps snap too; a CALLBACK pushes the next step to start after it"
 Wrong-number disposition flags phone + last-verified date + re-check listing,data quality,must,no,partial,fixes.md #3 | Phase 5
-Estimated Google cost preview before Places API scrape (no credits),discovery,should,no,no,fixes.md #4
+Estimated Google cost preview before Places API scrape (no credits),discovery,should,no,yes,fixes.md #4; Phase 10: requests + list price + free allowance left in the scrape dialog
 Keyboard for every cockpit action,UX,should,no,partial,fixes.md #5; J/K + disposition keys exist
-Server-side filtering + pagination (instant at 10k leads),performance,should,no,no,fixes.md #5
+Server-side filtering + pagination (instant at 10k leads),performance,should,no,yes,fixes.md #5; Phase 10: ~200 ms per query at 10k leads (scripts/verify-scale.ts)
 Outcome funnel by category / area / website status,analytics,should,no,yes,Phase 9: breakdown by category / area / website / cadence / hour called
-Full export (CSV/JSON) + import back; data in your own SQLite file,import/export,should,no,partial,fixes.md #7; CSV export exists
+Full export (CSV/JSON) + import back; data in your own SQLite file,import/export,should,no,yes,fixes.md #7; Phase 10: Data page with JSON backup / CSV / SQLite file and merge import with dry run
 Do-not-call flag blocks future tasks and cadences,compliance,must,no,yes,fixes.md #8 | Phase 5 flag; Phase 6 skips open tasks + blocks new call tasks; Phase 8 ends cadences and blocks enrolment

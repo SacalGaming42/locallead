@@ -1,8 +1,15 @@
 "use client";
 
 import type { WebsiteStatus } from "@prisma/client";
-import { RotateCcw } from "lucide-react";
+import { MoreHorizontal, RotateCcw } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { ListOption } from "@/lib/lead-query";
 import { Slider } from "@/components/ui/slider";
 import { cn } from "@/lib/utils";
 import { WEBSITE_STATUSES, websiteLabel } from "@/lib/leads";
@@ -41,7 +48,11 @@ type Props = {
     areas: Record<string, number>;
     websiteStatuses: Record<string, number>;
     hoursStates: Record<string, number>;
+    lists: Record<string, number>;
   };
+  lists: ListOption[];
+  onRenameList: (list: ListOption) => void;
+  onDeleteList: (list: ListOption) => void;
 };
 
 function toggle<T>(list: T[], value: T): T[] {
@@ -67,6 +78,7 @@ function CheckRow({
   label,
   count,
   leading,
+  trailing,
 }: {
   id: string;
   checked: boolean;
@@ -74,6 +86,7 @@ function CheckRow({
   label: string;
   count: number;
   leading?: React.ReactNode;
+  trailing?: React.ReactNode;
 }) {
   return (
     <label
@@ -87,6 +100,7 @@ function CheckRow({
       {leading}
       <span className="flex-1 truncate">{label}</span>
       <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
+      {trailing}
     </label>
   );
 }
@@ -99,7 +113,7 @@ function ClearLink({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function FilterRail({ filters, onChange, onReset, isDefault, options, counts }: Props) {
+export function FilterRail({ filters, onChange, onReset, isDefault, options, counts, lists, onRenameList, onDeleteList }: Props) {
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) => onChange({ ...filters, [key]: value });
 
   return (
@@ -117,6 +131,42 @@ export function FilterRail({ filters, onChange, onReset, isDefault, options, cou
       </div>
 
       <div className="flex-1 overflow-y-auto">
+        <Section title="Lists" action={filters.lists.length > 0 && <ClearLink onClick={() => set("lists", [])} />}>
+          {lists.length === 0 ? (
+            <p className="px-1 py-0.5 text-[11px] text-muted-foreground">
+              None yet. Select leads, then Add to list.
+            </p>
+          ) : (
+            lists.map((l) => (
+              <CheckRow
+                key={l.id}
+                id={`list-${l.id}`}
+                checked={filters.lists.includes(l.id)}
+                onToggle={() => set("lists", toggle(filters.lists, l.id))}
+                label={l.name}
+                count={counts.lists[l.id] ?? 0}
+                trailing={
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      className="-mr-1 grid size-5 place-items-center rounded text-muted-foreground hover:bg-background hover:text-foreground"
+                      aria-label={`${l.name} list options`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <MoreHorizontal className="size-3.5" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="start">
+                      <DropdownMenuItem onSelect={() => onRenameList(l)}>Rename…</DropdownMenuItem>
+                      <DropdownMenuItem variant="destructive" onSelect={() => onDeleteList(l)}>
+                        Delete list
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                }
+              />
+            ))
+          )}
+        </Section>
+
         <Section
           title="Opening hours"
           action={filters.hoursStates.length > 0 && <ClearLink onClick={() => set("hoursStates", [])} />}

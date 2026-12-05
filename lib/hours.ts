@@ -304,6 +304,21 @@ export function openState(h: WeeklyHours | null, ms: number, tz = LEAD_TIME_ZONE
   return { state: "closed", opensAt: wallToInstant(ms, next.start, { dow: next.dow, min: next.open }, tz) };
 }
 
+/**
+ * Just open / closed / unknown, given the local clock already worked out with localParts().
+ * Same answer as openState(h, ms).state, but cheap enough to run over every lead in a query.
+ */
+export function openStateAt(h: WeeklyHours | null, at: { dow: number; min: number }): "open" | "closed" | "unknown" {
+  if (!h || !hasAnyHours(h)) return "unknown";
+  for (let d = -2; d <= 0; d++) {
+    const dow = (((at.dow + d) % 7) + 7) % 7;
+    for (const [open, close] of h[dow]) {
+      if (d * DAY + open <= at.min && at.min < d * DAY + close) return "open";
+    }
+  }
+  return "closed";
+}
+
 export function isOpenAt(h: WeeklyHours | null, ms: number, tz = LEAD_TIME_ZONE): boolean {
   return openState(h, ms, tz).state === "open";
 }
