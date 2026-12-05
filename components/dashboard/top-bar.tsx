@@ -11,6 +11,7 @@ const NAV = [
   { href: "/tasks", label: "Tasks", id: "tasks" },
   { href: "/cadences", label: "Cadences", id: "cadences" },
   { href: "/calls", label: "Calls", id: "calls" },
+  { href: "/reports", label: "Reports", id: "reports" },
 ] as const;
 
 export function TopBar({

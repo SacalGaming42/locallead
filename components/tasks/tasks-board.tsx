@@ -21,6 +21,8 @@ import {
 import { toast } from "sonner";
 import { removeTasks, rescheduleTasksTo, updateTasksStatus } from "@/app/actions";
 import { TopBar } from "@/components/dashboard/top-bar";
+import { DialGoal } from "@/components/reports/dial-goal";
+import { dayKey } from "@/lib/funnel";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -113,7 +115,17 @@ function RescheduleMenu({
   );
 }
 
-export function TasksBoard({ initialTasks, now }: { initialTasks: TaskRow[]; now: number }) {
+export function TasksBoard({
+  initialTasks,
+  now,
+  callTimes = [],
+}: {
+  initialTasks: TaskRow[];
+  now: number;
+  /** call timestamps from the last 48h, for the dials goal */
+  callTimes?: number[];
+}) {
+  const dialsToday = useMemo(() => callTimes.filter((t) => dayKey(t) === dayKey(now)).length, [callTimes, now]);
   const [tasks, setTasks] = useState<TaskRow[]>(initialTasks);
   const [view, setView] = useState<View>("open");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
@@ -373,6 +385,7 @@ export function TasksBoard({ initialTasks, now }: { initialTasks: TaskRow[]; now
           value={stats.onTimeRate === null ? "—" : `${stats.onTimeRate}%`}
           hint={stats.completed ? `of ${stats.completed} done in 14 days` : "nothing done yet"}
         />
+        <DialGoal dialsToday={dialsToday} />
         <div className="ml-auto">
           {stats.dueNow > 0 ? (
             <Button asChild size="lg" className="bg-blue-600 text-white hover:bg-blue-700">
