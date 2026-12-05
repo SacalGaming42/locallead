@@ -7,6 +7,7 @@ import type {
   CallOutcome,
   CrmStatus,
   Lead,
+  LeadList,
   Task,
   TaskPriority,
   TaskStatus,
@@ -44,7 +45,25 @@ import {
 } from "@/lib/cadences";
 import { isWeeklyHours, type WeeklyHours } from "@/lib/hours";
 import { refreshLeadHours, setManualHours } from "@/lib/lead-hours";
+import { monthUsage } from "@/lib/api-usage";
+import { matchingLeadIds, queryLeads, type LeadPage } from "@/lib/lead-query";
+import type { MonthUsage } from "@/lib/places-cost";
 import { CRM_STATUSES } from "@/lib/leads";
+import {
+  addToList,
+  createList,
+  createView,
+  deleteList,
+  deleteView,
+  leadLists,
+  listViews,
+  removeFromList,
+  renameList,
+  setDefaultView,
+  updateView,
+  type ViewOption,
+} from "@/lib/lists";
+import { UserError, normalizeQuery, type LeadQuery, type ViewState } from "@/lib/views";
 import { ScrapeBlockedError } from "@/lib/scraper";
 import { MAX_CALL_SECONDS, OUTCOME_IDS } from "@/lib/outcomes";
 import { MAX_TASK_NOTE, TASK_PRIORITIES, TASK_TYPES } from "@/lib/task-meta";
@@ -62,7 +81,8 @@ import {
 // Server Actions are reachable by direct POST.
 
 const MAX_NOTES = 10_000;
-const MAX_BULK = 1_000;
+/** bulk actions and "select all matching" are capped here */
+const MAX_BULK = 5_000;
 
 function assertId(id: unknown): asserts id is string {
   if (typeof id !== "string" || id.length === 0 || id.length > 64) throw new Error("Invalid lead id");
@@ -137,9 +157,90 @@ export async function saveCallNotes(id: string, notes: string): Promise<Lead> {
   });
 }
 
-/** Full lead list, used to refresh the dashboard after a scrape. */
-export async function listLeads(): Promise<Lead[]> {
-  return prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } });
+// ── Prospects table: server-side query, lists, saved views ────────
+
+/** One page of the Prospects table, with facet counts. */
+export async function fetchLeads(query: LeadQuery): Promise<LeadPage> {
+  return queryLeads(normalizeQuery(query));
+}
+
+/** "Select all N matching": ids in table order, capped at MAX_BULK. */
+export async function selectMatching(query: LeadQuery): Promise<{ ids: string[]; total: number; capped: boolean }> {
+  const r = await matchingLeadIds(normalizeQuery(query), MAX_BULK);
+  return { ...r, capped: r.total > r.ids.length };
+}
+
+/** Billable Google Places requests made this month (cost preview in the scraper dialog). */
+export async function getPlacesUsage(): Promise<MonthUsage> {
+  return monthUsage();
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
+
+/** UserError messages are shown to the user; anything else is logged and replaced by `fallback`. */
+async function result<T>(fn: () => Promise<T>, fallback: string): Promise<Result<T>> {
+  try {
+    return { ok: true, value: await fn() };
+  } catch (e) {
+    if (e instanceof UserError) return { ok: false, error: e.message };
+    console.error("[action]", e);
+    return { ok: false, error: fallback };
+  }
+}
+
+export async function makeList(name: string, leadIds: string[] = []): Promise<Result<{ list: LeadList; added: number }>> {
+  if (leadIds.length) assertIds(leadIds);
+  return result(() => createList(name, leadIds), "Couldn't create the list");
+}
+
+export async function renameLeadList(id: string, name: string): Promise<Result<LeadList>> {
+  assertId(id);
+  return result(() => renameList(id, name), "Couldn't rename the list");
+}
+
+export async function removeLeadList(id: string): Promise<Result<void>> {
+  assertId(id);
+  return result(() => deleteList(id), "Couldn't delete the list");
+}
+
+export async function addLeadsToList(listId: string, leadIds: string[]): Promise<Result<number>> {
+  assertId(listId);
+  assertIds(leadIds);
+  return result(() => addToList(listId, leadIds), "Couldn't add to the list");
+}
+
+export async function removeLeadsFromList(listId: string, leadIds: string[]): Promise<Result<number>> {
+  assertId(listId);
+  assertIds(leadIds);
+  return result(() => removeFromList(listId, leadIds), "Couldn't remove from the list");
+}
+
+export async function getLeadLists(leadId: string): Promise<{ id: string; name: string }[]> {
+  assertId(leadId);
+  return leadLists(leadId);
+}
+
+export async function getViews(): Promise<ViewOption[]> {
+  return listViews();
+}
+
+export async function saveNewView(name: string, state: ViewState, isDefault = false): Promise<Result<ViewOption>> {
+  return result(() => createView(name, state, isDefault === true), "Couldn't save the view");
+}
+
+export async function saveViewChanges(id: string, patch: { name?: string; state?: ViewState }): Promise<Result<ViewOption>> {
+  assertId(id);
+  return result(() => updateView(id, { name: patch.name, state: patch.state }), "Couldn't update the view");
+}
+
+export async function removeView(id: string): Promise<Result<void>> {
+  assertId(id);
+  return result(() => deleteView(id), "Couldn't delete the view");
+}
+
+export async function makeDefaultView(id: string | null): Promise<Result<void>> {
+  if (id !== null) assertId(id);
+  return result(() => setDefaultView(id), "Couldn't change the default view");
 }
 
 function assertIds(ids: unknown): asserts ids is string[] {

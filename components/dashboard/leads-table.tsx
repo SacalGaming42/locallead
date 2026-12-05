@@ -2,31 +2,21 @@
 
 import { useEffect, useRef } from "react";
 import type { CrmStatus, Lead } from "@prisma/client";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { areaLabel, timeAgo } from "@/lib/leads";
 import { formatPhone, toTelHref } from "@/lib/phone";
 import type { SortKey, SortState } from "@/lib/filters";
-import { OpenDot, RatingCell, ScorePill, WebsiteBadge, type HoursInfo } from "./badges";
+import { OUTCOME_BY_ID, OUTCOME_PILL } from "@/lib/outcomes";
+import { COLUMN_BY_ID, PAGE_SIZES, type ColumnId, type PageSize } from "@/lib/views";
+import { OpenBadge, OpenDot, RatingCell, ScorePill, WebsiteBadge, type HoursInfo } from "./badges";
 import { StatusSelect } from "./status-select";
-
-type Column = { key: SortKey; label: string; className?: string; align?: "right" };
-
-const COLUMNS: Column[] = [
-  { key: "businessName", label: "Business name", className: "min-w-[220px]" },
-  { key: "category", label: "Category", className: "w-[120px]" },
-  { key: "area", label: "Area", className: "w-[84px]" },
-  { key: "websiteStatus", label: "Website", className: "w-[108px]" },
-  { key: "rating", label: "Rating", className: "w-[104px]" },
-  { key: "opportunityScore", label: "Score", className: "w-[68px]" },
-  { key: "phone", label: "Phone", className: "w-[156px]" },
-  { key: "crmStatus", label: "Status", className: "w-[164px]" },
-  { key: "lastContactedAt", label: "Last touch", className: "w-[96px]", align: "right" },
-];
 
 type Props = {
   rows: Lead[];
+  /** visible columns, in order (businessName first) */
+  columns: ColumnId[];
   sort: SortState;
   onSort: (key: SortKey) => void;
   selected: Set<string>;
@@ -49,6 +39,7 @@ const stop = (e: React.SyntheticEvent) => e.stopPropagation();
 
 export function LeadsTable({
   rows,
+  columns,
   sort,
   onSort,
   selected,
@@ -73,10 +64,12 @@ export function LeadsTable({
   const selectedVisible = rows.filter((r) => selected.has(r.id)).length;
   const allState: boolean | "indeterminate" =
     rows.length > 0 && selectedVisible === rows.length ? true : selectedVisible > 0 ? "indeterminate" : false;
+  const cols = columns.map((id) => COLUMN_BY_ID[id]);
+  const minWidth = 36 + cols.reduce((w, c) => w + (Number(/\[(\d+)px\]/.exec(c.className ?? "")?.[1]) || 100), 0);
 
   return (
     <div className="relative flex-1 overflow-auto">
-      <table className="w-full min-w-[1080px] border-separate border-spacing-0 text-[13px]">
+      <table className="w-full border-separate border-spacing-0 text-[13px]" style={{ minWidth }}>
         <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-900">
           <tr className="text-left text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
             <th className="w-9 border-b border-border py-0 pr-1 pl-3">
@@ -87,18 +80,25 @@ export function LeadsTable({
                 disabled={rows.length === 0}
               />
             </th>
-            {COLUMNS.map((c) => {
-              const active = sort.key === c.key;
+            {cols.map((c) => {
+              const active = !!c.sort && sort.key === c.sort;
               const Icon = !active ? ArrowUpDown : sort.dir === "asc" ? ArrowUp : ArrowDown;
+              if (!c.sort)
+                return (
+                  <th key={c.id} className={cn("h-8 border-b border-border px-2 font-semibold whitespace-nowrap", c.className)}>
+                    {c.label}
+                  </th>
+                );
+              const key = c.sort;
               return (
                 <th
-                  key={c.key}
+                  key={c.id}
                   className={cn("h-8 border-b border-border px-2 font-semibold whitespace-nowrap", c.className)}
                   aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
                 >
                   <button
                     type="button"
-                    onClick={() => onSort(c.key)}
+                    onClick={() => onSort(key)}
                     className={cn(
                       "group inline-flex items-center gap-1 uppercase hover:text-foreground",
                       active && "text-foreground",
@@ -142,67 +142,220 @@ export function LeadsTable({
                     onCheckedChange={() => onToggleRow(l.id)}
                   />
                 </td>
-                <td className="max-w-[300px] px-2">
-                  <div className="flex items-center gap-1.5">
-                    <span className="truncate font-medium text-foreground" title={l.businessName}>
-                      {l.businessName}
-                    </span>
-                    {recentIds.has(l.id) && (
-                      <span className="shrink-0 rounded bg-blue-600 px-1 py-px text-[9px] font-semibold tracking-wide text-white uppercase">
-                        New
-                      </span>
-                    )}
-                  </div>
-                </td>
-                <td className="truncate px-2 text-muted-foreground">{l.category}</td>
-                <td className="truncate px-2 text-muted-foreground">{areaLabel(l)}</td>
-                <td className="px-2">
-                  <WebsiteBadge status={l.websiteStatus} url={l.websiteUrl} />
-                </td>
-                <td className="px-2">
-                  <RatingCell rating={l.rating} reviews={l.reviewCount} />
-                </td>
-                <td className="px-2">
-                  <ScorePill score={l.opportunityScore} />
-                </td>
-                <td className="px-2 font-mono text-xs whitespace-nowrap" onClick={stop}>
-                  <span className="flex items-center gap-1.5">
-                    {/* fixed slot so numbers line up whether or not hours are known */}
-                    <span className="flex w-1.5 shrink-0 justify-center">
-                      <OpenDot info={hours?.get(l.id)} />
-                    </span>
-                    {l.phone && l.doNotCall ? (
-                      <span className="text-rose-600 line-through decoration-rose-400 dark:text-rose-400" title="Do not call">
-                        {formatPhone(l.phone)}
-                      </span>
-                    ) : l.phone ? (
-                      <a
-                        href={toTelHref(l.phone)}
-                        title={l.phoneStatus === "WRONG" ? "Logged as a wrong number" : l.phoneStatus === "VERIFIED" ? "Verified" : undefined}
-                        className={cn(
-                          "text-blue-600 hover:underline dark:text-blue-400",
-                          l.phoneStatus === "WRONG" && "text-amber-600 line-through decoration-amber-400 dark:text-amber-400",
-                        )}
-                      >
-                        {formatPhone(l.phone)}
-                      </a>
-                    ) : (
-                      <span className="font-sans text-muted-foreground">No phone</span>
-                    )}
-                  </span>
-                </td>
-                <td className="px-2" onClick={stop}>
-                  <StatusSelect value={l.crmStatus} onChange={(s) => onStatusChange(l.id, s)} />
-                </td>
-                <td className="px-3 text-right text-xs text-muted-foreground tabular-nums" suppressHydrationWarning>
-                  {timeAgo(l.lastContactedAt, now)}
-                </td>
+                {cols.map((c) => (
+                  <Cell
+                    key={c.id}
+                    id={c.id}
+                    lead={l}
+                    isNew={recentIds.has(l.id)}
+                    hours={hours?.get(l.id)}
+                    now={now}
+                    onStatusChange={onStatusChange}
+                  />
+                ))}
               </tr>
             );
           })}
         </tbody>
       </table>
       {rows.length === 0 && emptyState}
+    </div>
+  );
+}
+
+function Cell({
+  id,
+  lead: l,
+  isNew,
+  hours,
+  now,
+  onStatusChange,
+}: {
+  id: ColumnId;
+  lead: Lead;
+  isNew: boolean;
+  hours: HoursInfo | undefined;
+  now: number;
+  onStatusChange: (id: string, status: CrmStatus) => void;
+}) {
+  switch (id) {
+    case "businessName":
+      return (
+        <td className="max-w-[300px] px-2">
+          <div className="flex items-center gap-1.5">
+            <span className="truncate font-medium text-foreground" title={l.businessName}>
+              {l.businessName}
+            </span>
+            {isNew && (
+              <span className="shrink-0 rounded bg-blue-600 px-1 py-px text-[9px] font-semibold tracking-wide text-white uppercase">
+                New
+              </span>
+            )}
+          </div>
+        </td>
+      );
+    case "category":
+      return <td className="truncate px-2 text-muted-foreground">{l.category}</td>;
+    case "area":
+      return <td className="truncate px-2 text-muted-foreground">{areaLabel(l)}</td>;
+    case "address":
+      return (
+        <td className="max-w-[260px] truncate px-2 text-muted-foreground" title={l.address}>
+          {l.address}
+        </td>
+      );
+    case "websiteStatus":
+      return (
+        <td className="px-2">
+          <WebsiteBadge status={l.websiteStatus} url={l.websiteUrl} />
+        </td>
+      );
+    case "rating":
+      return (
+        <td className="px-2">
+          <RatingCell rating={l.rating} reviews={l.reviewCount} />
+        </td>
+      );
+    case "opportunityScore":
+      return (
+        <td className="px-2">
+          <ScorePill score={l.opportunityScore} />
+        </td>
+      );
+    case "phone":
+      return (
+        <td className="px-2 font-mono text-xs whitespace-nowrap" onClick={stop}>
+          <span className="flex items-center gap-1.5">
+            {/* fixed slot so numbers line up whether or not hours are known */}
+            <span className="flex w-1.5 shrink-0 justify-center">
+              <OpenDot info={hours} />
+            </span>
+            {l.phone && l.doNotCall ? (
+              <span className="text-rose-600 line-through decoration-rose-400 dark:text-rose-400" title="Do not call">
+                {formatPhone(l.phone)}
+              </span>
+            ) : l.phone ? (
+              <a
+                href={toTelHref(l.phone)}
+                title={l.phoneStatus === "WRONG" ? "Logged as a wrong number" : l.phoneStatus === "VERIFIED" ? "Verified" : undefined}
+                className={cn(
+                  "text-blue-600 hover:underline dark:text-blue-400",
+                  l.phoneStatus === "WRONG" && "text-amber-600 line-through decoration-amber-400 dark:text-amber-400",
+                )}
+              >
+                {formatPhone(l.phone)}
+              </a>
+            ) : (
+              <span className="font-sans text-muted-foreground">No phone</span>
+            )}
+          </span>
+        </td>
+      );
+    case "hours":
+      return <td className="px-2">{hours && <OpenBadge info={hours} />}</td>;
+    case "crmStatus":
+      return (
+        <td className="px-2" onClick={stop}>
+          <StatusSelect value={l.crmStatus} onChange={(s) => onStatusChange(l.id, s)} />
+        </td>
+      );
+    case "lastOutcome": {
+      const o = l.lastOutcome ? OUTCOME_BY_ID[l.lastOutcome] : null;
+      return (
+        <td className="px-2">
+          {o ? (
+            <span className={cn("inline-flex h-5 items-center rounded px-1.5 text-[11px] font-medium whitespace-nowrap", OUTCOME_PILL[o.tone])}>
+              {o.short}
+            </span>
+          ) : (
+            <span className="text-xs text-muted-foreground">—</span>
+          )}
+        </td>
+      );
+    }
+    case "lastContactedAt":
+      return (
+        <td className="px-3 text-right text-xs text-muted-foreground tabular-nums" suppressHydrationWarning>
+          {timeAgo(l.lastContactedAt, now)}
+        </td>
+      );
+    case "createdAt":
+      return (
+        <td className="px-3 text-right text-xs text-muted-foreground tabular-nums" suppressHydrationWarning>
+          {timeAgo(l.createdAt, now)}
+        </td>
+      );
+    case "notes":
+      return (
+        <td className="max-w-[260px] truncate px-2 text-xs text-muted-foreground" title={l.callNotes ?? undefined}>
+          {l.callNotes ?? ""}
+        </td>
+      );
+  }
+}
+
+/** "1–50 of 312", page size, previous / next. */
+export function Pager({
+  page,
+  pageSize,
+  total,
+  loading,
+  onPage,
+  onPageSize,
+}: {
+  page: number;
+  pageSize: PageSize;
+  total: number;
+  loading: boolean;
+  onPage: (page: number) => void;
+  onPageSize: (size: PageSize) => void;
+}) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const from = total === 0 ? 0 : page * pageSize + 1;
+  const to = Math.min(total, (page + 1) * pageSize);
+  return (
+    <div className="flex h-9 shrink-0 items-center gap-3 border-t border-border px-3 text-xs text-muted-foreground">
+      {loading && <Loader2 className="size-3.5 animate-spin" aria-label="Loading" />}
+      <span className="tabular-nums" aria-live="polite">
+        {from}–{to} of {total}
+      </span>
+      <label className="ml-auto flex items-center gap-1.5">
+        Rows
+        <select
+          value={pageSize}
+          onChange={(e) => onPageSize(Number(e.target.value) as PageSize)}
+          className="h-6 rounded border border-border bg-background px-1 text-xs text-foreground"
+        >
+          {PAGE_SIZES.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="tabular-nums">
+        Page {page + 1} of {pages}
+      </span>
+      <div className="flex items-center gap-0.5">
+        <button
+          type="button"
+          onClick={() => onPage(page - 1)}
+          disabled={page === 0}
+          aria-label="Previous page"
+          className="grid size-6 place-items-center rounded hover:bg-muted disabled:pointer-events-none disabled:opacity-40"
+        >
+          <ChevronLeft className="size-3.5" />
+        </button>
+        <button
+          type="button"
+          onClick={() => onPage(page + 1)}
+          disabled={page + 1 >= pages}
+          aria-label="Next page"
+          className="grid size-6 place-items-center rounded hover:bg-muted disabled:pointer-events-none disabled:opacity-40"
+        >
+          <ChevronRight className="size-3.5" />
+        </button>
+      </div>
     </div>
   );
 }

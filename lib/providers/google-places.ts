@@ -3,6 +3,7 @@
  * https://developers.google.com/maps/documentation/places/web-service/text-search
  * Note: requesting phone/website fields bills at the Enterprise SKU.
  */
+import { recordUsage } from "../api-usage";
 import { hoursFromPlacesPeriods, type PlacesPeriod } from "../hours";
 import { placeIdUrl } from "../maps-url";
 import type { DiscoverOptions, RawBusiness } from "../scraper";
@@ -63,6 +64,7 @@ export async function searchPlaces(opts: DiscoverOptions, apiKey: string): Promi
       const body = await res.text().catch(() => "");
       throw new Error(`Places API ${res.status}: ${body.slice(0, 300)}`);
     }
+    await recordUsage("text-search-enterprise");
     const data = (await res.json()) as { places?: Place[]; nextPageToken?: string };
 
     for (const p of data.places ?? []) {

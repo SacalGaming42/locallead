@@ -4,20 +4,30 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CallOutcome, CrmStatus, Lead, Task } from "@prisma/client";
-import { Crosshair, Download, ListPlus, Search, Workflow, X } from "lucide-react";
+import { Crosshair, Download, ListMinus, ListPlus, ListTodo, Search, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
+  addLeadsToList,
   clearDoNotCall,
   enrolInCadence,
-  listLeads,
+  fetchLeads,
   logCallOutcome,
+  makeDefaultView,
+  makeList,
   markPhoneOk,
   queueLeads,
   removeLeadActivity,
+  removeLeadList,
+  removeLeadsFromList,
+  removeView,
+  renameLeadList,
   saveCallNotes,
+  saveNewView,
+  saveViewChanges,
+  selectMatching,
   updateLeadStatus,
 } from "@/app/actions";
 import {
@@ -30,65 +40,68 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { EXIT_LABEL, STEP_TYPE_LABEL, enrolSummary } from "@/lib/cadence-meta";
 import type { CadenceOption } from "@/lib/cadences";
+import { downloadExport } from "@/lib/download";
 import type { ScrapeSummary } from "@/lib/ingest";
+import type { LeadPage, ListOption } from "@/lib/lead-query";
+import type { ViewOption } from "@/lib/lists";
 import type { ProviderId } from "@/lib/scraper";
 import { ScraperDialog } from "./scraper-dialog";
-import {
-  DEFAULT_FILTERS,
-  DEFAULT_SORT,
-  FIRST_DIR,
-  applyFilters,
-  facetCounts,
-  facetOptions,
-  sortLeads,
-  type Filters,
-  type SortKey,
-  type SortState,
-} from "@/lib/filters";
+import { DEFAULT_FILTERS, FIRST_DIR, type Filters, type SortKey } from "@/lib/filters";
 import { formatWhen, hoursInfo, parseStoredHours, snapToOpen } from "@/lib/hours";
-import { CRM_LABELS, STATUS_TABS, leadsToCsv, type StatusTab } from "@/lib/leads";
+import { CRM_LABELS, STATUS_TABS, type StatusTab } from "@/lib/leads";
 import { OUTCOMES, OUTCOME_BY_ID, callbackPresets } from "@/lib/outcomes";
+import {
+  DEFAULT_VIEW,
+  MAX_LIST_NAME,
+  MAX_VIEW_NAME,
+  viewKey,
+  type ColumnId,
+  type LeadQuery,
+  type PageSize,
+  type ViewState,
+} from "@/lib/views";
 import type { HoursInfo } from "./badges";
 import { CockpitDrawer, type CallbackPreset } from "./cockpit-drawer";
 import { FilterRail } from "./filter-rail";
-import { LeadsTable } from "./leads-table";
+import { LeadsTable, Pager } from "./leads-table";
 import { TopBar } from "./top-bar";
-
-function sameFilters(a: Filters, b: Filters) {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
-function downloadCsv(leads: Lead[]) {
-  const blob = new Blob([leadsToCsv(leads)], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `locallead-leads-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
+import { ColumnsMenu, NameDialog, ViewsMenu, type NamePrompt } from "./view-controls";
 
 export type CallTimer = { startedAt: number | null; stoppedSec: number | null };
 /** one due task in the focus queue (from lib/tasks focusQueue, in work order) */
 export type FocusItem = { taskId: string; leadId: string };
 const IDLE_TIMER: CallTimer = { startedAt: null, stoppedSec: null };
+const SEARCH_DEBOUNCE_MS = 200;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 export function Dashboard({
-  initialLeads,
+  initialPage,
+  initialView,
+  initialViewId,
+  views: initialViews,
   now,
   provider,
-  initialActiveId = null,
+  initialActiveLead = null,
   focus = null,
+  focusLeads = null,
   cadences,
 }: {
-  initialLeads: Lead[];
+  /** first page of the table for initialView, rendered on the server */
+  initialPage: LeadPage;
+  initialView: ViewState;
+  /** saved view the page opened with (the default one), if any */
+  initialViewId: string | null;
+  views: ViewOption[];
   now: number;
   provider: ProviderId;
   /** cadences leads can be enrolled in (not archived) */
   cadences: CadenceOption[];
-  initialActiveId?: string | null;
+  /** ?lead=<id>: open this lead's cockpit, even when it isn't on the first page */
+  initialActiveLead?: Lead | null;
   /** focus mode (/?focus=1): work the due task queue lead by lead */
   focus?: FocusItem[] | null;
+  /** the focus queue's leads, in work order */
+  focusLeads?: Lead[] | null;
 }) {
   // ── Focus mode: lead order + which of their queued tasks are still open ──
   const focusLeadIds = useMemo(() => (focus ? [...new Set(focus.map((f) => f.leadId))] : null), [focus]);
@@ -98,68 +111,168 @@ export function Dashboard({
     return m;
   }, [focus]);
   const [focusDone, setFocusDone] = useState<Set<string>>(new Set());
+  const [focusRows, setFocusRows] = useState<Lead[]>(focusLeads ?? []);
 
-  const [leads, setLeads] = useState<Lead[]>(initialLeads);
+  // ── Table state: the view (filters, tab, sort, columns, page size) + page, data from the server ──
+  const [view, setView] = useState<ViewState>(initialView);
+  const [page, setPage] = useState(initialPage.page);
+  const [data, setData] = useState<LeadPage>(initialPage);
+  const [loading, setLoading] = useState(false);
+  const [views, setViews] = useState<ViewOption[]>(initialViews);
+  const [activeViewId, setActiveViewId] = useState<string | null>(initialViewId);
+  const [search, setSearch] = useState(initialView.filters.search); // debounced into view.filters.search
+  const [reloadTick, setReloadTick] = useState(0);
+  const refresh = useCallback(() => setReloadTick((t) => t + 1), []);
+
   const [scraperOpen, setScraperOpen] = useState(false);
+  const [prompt, setPrompt] = useState<NamePrompt | null>(null);
   const [recentIds, setRecentIds] = useState<Set<string>>(new Set());
-  const [filters, setFilters] = useState<Filters>(DEFAULT_FILTERS);
-  const [tab, setTab] = useState<StatusTab>("all");
-  const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [activeId, setActiveIdRaw] = useState<string | null>(() => {
-    if (initialActiveId && initialLeads.some((l) => l.id === initialActiveId)) return initialActiveId;
-    // focus mode opens the first due lead
-    return focusLeadIds?.find((id) => initialLeads.some((l) => l.id === id)) ?? null;
+  // the cockpit's lead: kept apart from the rows so it stays open when it leaves the page
+  const [pinned, setPinned] = useState<Lead | null>(() => {
+    if (focusLeadIds) return focusLeads?.find((l) => l.id === focusLeadIds[0]) ?? null;
+    return initialActiveLead;
   });
+  const [activeId, setActiveIdRaw] = useState<string | null>(() => pinned?.id ?? null);
   const [timer, setTimer] = useState<CallTimer>(IDLE_TIMER);
   const [pickerPresets, setPickerPresets] = useState<CallbackPreset[] | null>(null);
   const [activityKey, setActivityKey] = useState(0);
   const bumpActivity = useCallback(() => setActivityKey((k) => k + 1), []);
 
+  const rows = focusLeadIds ? focusRows : data.rows;
+
   // switching leads ends any running call timer and closes the callback picker
-  const setActiveId = useCallback((id: string | null) => {
-    setActiveIdRaw(id);
+  const setActive = useCallback((lead: Lead | null) => {
+    setActiveIdRaw(lead?.id ?? null);
+    setPinned(lead);
     setTimer(IDLE_TIMER);
     setPickerPresets(null);
   }, []);
   const lastIndex = useRef(0);
+  /** after a page change from J/K: which row of the new page to open */
+  const pendingSelect = useRef<"first" | "last" | null>(null);
 
   // live clock for "open now" (the server's `now` is the page-load time)
   const [clock, setClock] = useState(now);
+  const hoursFilterOn = view.filters.hoursStates.length > 0;
   useEffect(() => {
-    const id = setInterval(() => setClock(Date.now()), 60_000);
+    const id = setInterval(() => {
+      setClock(Date.now());
+      if (hoursFilterOn) refresh(); // "open now" membership moves with the clock
+    }, 60_000);
     return () => clearInterval(id);
-  }, []);
+  }, [refresh, hoursFilterOn]);
 
-  // ── Derived data (all client-side, instant) ────────────────────
-  const hours = useMemo(() => new Map<string, HoursInfo>(leads.map((l) => [l.id, hoursInfo(l.openingHours, clock)])), [leads, clock]);
-  const hoursOf = useCallback((l: Lead) => hours.get(l.id)?.state ?? "unknown", [hours]);
-  const options = useMemo(() => facetOptions(leads), [leads]);
-  const counts = useMemo(() => facetCounts(leads, filters, tab, hoursOf), [leads, filters, tab, hoursOf]);
-  const rows = useMemo(() => {
-    if (focusLeadIds) {
-      // focus mode ignores filters: the queue order is the work order
-      const byId = new Map(leads.map((l) => [l.id, l]));
-      return focusLeadIds.map((id) => byId.get(id)).filter((l): l is Lead => !!l);
-    }
-    return sortLeads(applyFilters(leads, filters, tab, hoursOf), sort);
-  }, [leads, filters, tab, sort, focusLeadIds, hoursOf]);
+  // ── Server query: debounced search, stale responses dropped ──────
+  useEffect(() => {
+    if (search === view.filters.search) return;
+    const id = setTimeout(() => {
+      setView((v) => ({ ...v, filters: { ...v.filters, search } }));
+      setPage(0);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(id);
+  }, [search, view.filters.search]);
 
-  const activeLead = activeId ? (leads.find((l) => l.id === activeId) ?? null) : null;
+  const query: LeadQuery = useMemo(
+    () => ({ filters: view.filters, tab: view.tab, sort: view.sort, pageSize: view.pageSize, page }),
+    [view.filters, view.tab, view.sort, view.pageSize, page],
+  );
+  const queryKey = JSON.stringify(query) + ":" + reloadTick;
+  const loadedKey = useRef(JSON.stringify({ ...query, page: initialPage.page }) + ":0");
+  const seq = useRef(0);
+  useEffect(() => {
+    if (focusLeadIds || queryKey === loadedKey.current) return;
+    loadedKey.current = queryKey;
+    const my = ++seq.current;
+    const t = setTimeout(() => setLoading(true), 120); // no spinner flash for fast answers
+    fetchLeads(query)
+      .then((res) => {
+        if (my !== seq.current) return;
+        setData(res);
+        if (res.page !== query.page) setPage(res.page); // past the last page (rows left the view)
+        const pick = pendingSelect.current;
+        pendingSelect.current = null;
+        if (pick && res.rows.length) setActive(pick === "first" ? res.rows[0] : res.rows[res.rows.length - 1]);
+      })
+      .catch(() => {
+        if (my === seq.current) toast.error("Couldn't load leads", { description: "Is the dev server still running?" });
+      })
+      .finally(() => {
+        clearTimeout(t);
+        if (my === seq.current) setLoading(false);
+      });
+  }, [queryKey, query, focusLeadIds, setActive]);
+
+  // ── Derived data ───────────────────────────────────────────────
+  const activeLead = activeId ? (rows.find((l) => l.id === activeId) ?? (pinned?.id === activeId ? pinned : null)) : null;
+  const hours = useMemo(() => {
+    const m = new Map<string, HoursInfo>(rows.map((l) => [l.id, hoursInfo(l.openingHours, clock)]));
+    if (activeLead && !m.has(activeLead.id)) m.set(activeLead.id, hoursInfo(activeLead.openingHours, clock));
+    return m;
+  }, [rows, activeLead, clock]);
   const activeIndex = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
   useEffect(() => {
     if (activeIndex >= 0) lastIndex.current = activeIndex;
   }, [activeIndex]);
 
-  // ── Mutations (optimistic, reverted on failure) ────────────────
-  const replaceLead = useCallback((lead: Lead) => {
-    setLeads((prev) => prev.map((l) => (l.id === lead.id ? lead : l)));
+  const activeView = views.find((v) => v.id === activeViewId) ?? null;
+  const currentKey = viewKey(view);
+  const modified = currentKey !== viewKey(activeView?.state ?? DEFAULT_VIEW);
+  const listFilter = view.filters.lists.length === 1 ? data.lists.find((l) => l.id === view.filters.lists[0]) : undefined;
+
+  // ── View changes (each resets to page 1) ───────────────────────
+  const setFilters = useCallback((filters: Filters) => {
+    setView((v) => ({ ...v, filters }));
+    setSearch(filters.search);
+    setPage(0);
   }, []);
+  const setTab = (tab: StatusTab) => {
+    setView((v) => ({ ...v, tab }));
+    setPage(0);
+  };
+  function onSort(key: SortKey) {
+    setView((v) => ({
+      ...v,
+      sort: v.sort.key === key ? { key, dir: v.sort.dir === "asc" ? "desc" : "asc" } : { key, dir: FIRST_DIR[key] },
+    }));
+    setPage(0);
+  }
+  const setColumns = (columns: ColumnId[]) => setView((v) => ({ ...v, columns }));
+  const setPageSize = (pageSize: PageSize) => {
+    setView((v) => ({ ...v, pageSize }));
+    setPage(0);
+  };
+  function applyView(state: ViewState, id: string | null) {
+    setView(state);
+    setSearch(state.filters.search);
+    setPage(0);
+    setActiveViewId(id);
+  }
+
+  // ── Mutations (optimistic, reverted on failure; the page refreshes after) ──
+  const replaceLead = useCallback((lead: Lead) => {
+    const swap = (list: Lead[]) => list.map((l) => (l.id === lead.id ? lead : l));
+    setData((d) => ({ ...d, rows: swap(d.rows) }));
+    setFocusRows(swap);
+    setPinned((p) => (p?.id === lead.id ? lead : p));
+  }, []);
+
+  const patchLeads = useCallback((ids: Set<string>, patch: (l: Lead) => Lead) => {
+    const apply = (list: Lead[]) => list.map((l) => (ids.has(l.id) ? patch(l) : l));
+    setData((d) => ({ ...d, rows: apply(d.rows) }));
+    setFocusRows(apply);
+    setPinned((p) => (p && ids.has(p.id) ? patch(p) : p));
+  }, []);
+
+  const findLead = useCallback(
+    (id: string) => rows.find((l) => l.id === id) ?? (pinned?.id === id ? pinned : undefined),
+    [rows, pinned],
+  );
 
   const mutate = useCallback(
     async (id: string, optimistic: Partial<Lead>, action: () => Promise<Lead>, errorMsg: string) => {
-      const before = leads.find((l) => l.id === id);
-      setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, ...optimistic } : l)));
+      const before = findLead(id);
+      patchLeads(new Set([id]), (l) => ({ ...l, ...optimistic }));
       try {
         replaceLead(await action());
         return true;
@@ -169,16 +282,19 @@ export function Dashboard({
         return false;
       }
     },
-    [leads, replaceLead],
+    [findLead, patchLeads, replaceLead],
   );
 
   const changeStatus = useCallback(
     async (id: string, status: CrmStatus) => {
       const ok = await mutate(id, { crmStatus: status }, () => updateLeadStatus(id, status), "Couldn't update status");
-      if (ok) bumpActivity();
+      if (ok) {
+        bumpActivity();
+        refresh();
+      }
       return ok;
     },
-    [mutate, bumpActivity],
+    [mutate, bumpActivity, refresh],
   );
 
   const undo = useCallback(
@@ -187,12 +303,13 @@ export function Dashboard({
         const { lead, reverted } = await removeLeadActivity(activityId);
         replaceLead(lead);
         bumpActivity();
+        refresh();
         toast.success(reverted ? `Undone · status back to ${CRM_LABELS[lead.crmStatus]}` : "Entry removed");
       } catch {
         toast.error("Couldn't undo");
       }
     },
-    [replaceLead, bumpActivity],
+    [replaceLead, bumpActivity, refresh],
   );
 
   const logOutcome = useCallback(
@@ -200,7 +317,7 @@ export function Dashboard({
       const def = OUTCOME_BY_ID[outcome];
       if (outcome === "CALLBACK" && !callbackAt) {
         // presets that fall outside the lead's opening hours show where they'll land instead
-        const h = parseStoredHours(leads.find((l) => l.id === id)?.openingHours);
+        const h = parseStoredHours(findLead(id)?.openingHours);
         const nowMs = Date.now();
         setPickerPresets(
           callbackPresets().map((p) => {
@@ -212,12 +329,13 @@ export function Dashboard({
       }
       const durationSec =
         timer.startedAt !== null ? Math.round((Date.now() - timer.startedAt) / 1000) : timer.stoppedSec;
-      const before = leads.find((l) => l.id === id);
-      setLeads((prev) =>
-        prev.map((l) =>
-          l.id === id ? { ...l, crmStatus: def.status ?? l.crmStatus, lastContactedAt: new Date(), lastOutcome: outcome } : l,
-        ),
-      );
+      const before = findLead(id);
+      patchLeads(new Set([id]), (l) => ({
+        ...l,
+        crmStatus: def.status ?? l.crmStatus,
+        lastContactedAt: new Date(),
+        lastOutcome: outcome,
+      }));
       setPickerPresets(null);
       try {
         const { lead, activity, tasksSettled, taskCreated, cadence } = await logCallOutcome(id, outcome, {
@@ -227,6 +345,7 @@ export function Dashboard({
         replaceLead(lead);
         setTimer(IDLE_TIMER);
         bumpActivity();
+        refresh();
         const parts = [def.status ? `Status → ${CRM_LABELS[def.status]}` : "Phone marked as wrong"];
         if (taskCreated) parts.push(`callback ${formatWhen(new Date(taskCreated.dueAt).getTime(), Date.now())}`);
         else if (tasksSettled > 0)
@@ -246,7 +365,7 @@ export function Dashboard({
         toast.error("Couldn't log call");
       }
     },
-    [leads, timer, replaceLead, bumpActivity, undo],
+    [findLead, patchLeads, timer, replaceLead, bumpActivity, refresh, undo],
   );
 
   const toggleTimer = useCallback(() => {
@@ -258,7 +377,7 @@ export function Dashboard({
   }, []);
 
   const flag = useCallback(
-    async (id: string, action: () => Promise<Lead>, msg: string) => {
+    async (action: () => Promise<Lead>, msg: string) => {
       try {
         replaceLead(await action());
         toast.success(msg);
@@ -276,65 +395,204 @@ export function Dashboard({
 
   async function queueSelected() {
     const ids = [...selected];
-    const before = leads;
-    setLeads((prev) => prev.map((l) => (selected.has(l.id) ? { ...l, crmStatus: "QUEUED" } : l)));
+    patchLeads(selected, (l) => ({ ...l, crmStatus: "QUEUED" }));
     try {
       const { queued: n, tasks } = await queueLeads(ids);
-      toast.success(`${n} lead${n === 1 ? "" : "s"} added to call queue`, {
-        description: tasks > 0 ? `${tasks} call task${tasks === 1 ? "" : "s"} due now on the Tasks page` : undefined,
+      toast.success(`${plural(n, "lead")} added to call queue`, {
+        description: tasks > 0 ? `${plural(tasks, "call task")} due now on the Tasks page` : undefined,
       });
       setSelected(new Set());
     } catch {
-      setLeads(before);
       toast.error("Couldn't queue leads");
     }
+    refresh();
   }
 
   const router = useRouter();
-  const enrolSelected = useCallback(async (c: CadenceOption) => {
-    const ids = [...selected];
-    try {
-      const r = await enrolInCadence(c.id, ids);
-      const s = enrolSummary(r, c.name, Date.now());
-      const description = [s.firstDueText, s.skippedText].filter(Boolean).join(" · ") || undefined;
-      if (r.enrolled === 0) {
-        toast.warning(`No leads added to “${c.name}”`, { description });
-        return;
+  const enrolSelected = useCallback(
+    async (c: CadenceOption) => {
+      const ids = [...selected];
+      try {
+        const r = await enrolInCadence(c.id, ids);
+        const s = enrolSummary(r, c.name, Date.now());
+        const description = [s.firstDueText, s.skippedText].filter(Boolean).join(" · ") || undefined;
+        if (r.enrolled === 0) {
+          toast.warning(`No leads added to “${c.name}”`, { description });
+          return;
+        }
+        toast.success(s.title, { description, action: { label: "View", onClick: () => router.push("/cadences") } });
+        const added = new Set(r.enrolledIds);
+        patchLeads(added, (l) => (l.crmStatus === "NEW" ? { ...l, crmStatus: "QUEUED" } : l));
+        setSelected(new Set());
+        bumpActivity();
+        refresh();
+      } catch (e) {
+        toast.error(e instanceof Error && e.message ? e.message : "Couldn't add leads to the cadence");
       }
-      toast.success(s.title, { description, action: { label: "View", onClick: () => router.push("/cadences") } });
-      const added = new Set(r.enrolledIds);
-      setLeads((prev) => prev.map((l) => (added.has(l.id) && l.crmStatus === "NEW" ? { ...l, crmStatus: "QUEUED" } : l)));
-      setSelected(new Set());
-      bumpActivity();
-    } catch (e) {
-      toast.error(e instanceof Error && e.message ? e.message : "Couldn't add leads to the cadence");
-    }
-  }, [selected, router, bumpActivity]);
+    },
+    [selected, router, patchLeads, bumpActivity, refresh],
+  );
 
   const onCadenceChanged = useCallback(
     (leadId: string, enrolled: boolean) => {
-      if (enrolled) setLeads((prev) => prev.map((l) => (l.id === leadId && l.crmStatus === "NEW" ? { ...l, crmStatus: "QUEUED" } : l)));
+      if (enrolled) patchLeads(new Set([leadId]), (l) => (l.crmStatus === "NEW" ? { ...l, crmStatus: "QUEUED" } : l));
       bumpActivity(); // tasks in the cockpit may have changed
+      refresh();
     },
-    [bumpActivity],
+    [patchLeads, bumpActivity, refresh],
   );
 
   async function onScrapeComplete(summary: ScrapeSummary) {
+    setRecentIds(new Set([...summary.insertedIds, ...summary.updatedIds]));
+    refresh();
+  }
+
+  async function exportCsv() {
     try {
-      setLeads(await listLeads());
-      setRecentIds(new Set([...summary.insertedIds, ...summary.updatedIds]));
-    } catch {
-      toast.error("Scrape finished, but refreshing the list failed — reload the page.");
+      const n = await downloadExport(
+        selected.size > 0 ? { format: "csv", ids: [...selected] } : { format: "csv", query: { ...query, page: 0 } },
+      );
+      toast.success(`Exported ${plural(n, "lead")} to CSV`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Export failed");
     }
   }
 
-  function exportCsv() {
-    const target = selected.size > 0 ? leads.filter((l) => selected.has(l.id)) : rows;
-    downloadCsv(target);
-    toast.success(`Exported ${target.length} lead${target.length === 1 ? "" : "s"} to CSV`);
+  // ── Static lists ───────────────────────────────────────────────
+  async function addSelectedToList(list: ListOption) {
+    const r = await addLeadsToList(list.id, [...selected]);
+    if (!r.ok) return toast.error(r.error);
+    const skipped = selected.size - r.value;
+    toast.success(`${plural(r.value, "lead")} added to “${list.name}”`, {
+      description: skipped > 0 ? `${skipped} already in the list` : undefined,
+    });
+    setSelected(new Set());
+    refresh();
   }
 
-  // ── Selection / sorting ────────────────────────────────────────
+  function newListFromSelection() {
+    const ids = [...selected];
+    setPrompt({
+      title: "New list",
+      description: ids.length ? `Starts with the ${plural(ids.length, "selected lead")}.` : undefined,
+      label: "List name",
+      submit: "Create list",
+      maxLength: MAX_LIST_NAME,
+      onSubmit: async (name) => {
+        const r = await makeList(name, ids);
+        if (!r.ok) return r.error;
+        toast.success(`List “${r.value.list.name}” created`, {
+          description: ids.length ? `${plural(r.value.added, "lead")} added` : undefined,
+        });
+        setSelected(new Set());
+        refresh();
+        return null;
+      },
+    });
+  }
+
+  async function removeSelectedFromList(list: ListOption) {
+    const r = await removeLeadsFromList(list.id, [...selected]);
+    if (!r.ok) return toast.error(r.error);
+    toast.success(`${plural(r.value, "lead")} removed from “${list.name}”`);
+    setSelected(new Set());
+    refresh();
+  }
+
+  function renameListPrompt(list: ListOption) {
+    setPrompt({
+      title: "Rename list",
+      label: "List name",
+      initial: list.name,
+      submit: "Rename",
+      maxLength: MAX_LIST_NAME,
+      onSubmit: async (name) => {
+        const r = await renameLeadList(list.id, name);
+        if (!r.ok) return r.error;
+        refresh();
+        return null;
+      },
+    });
+  }
+
+  async function deleteList(list: ListOption) {
+    if (!window.confirm(`Delete the list “${list.name}”? Its ${plural(list.size, "lead")} stay in your database.`)) return;
+    const r = await removeLeadList(list.id);
+    if (!r.ok) return toast.error(r.error);
+    toast.success(`List “${list.name}” deleted`);
+    if (view.filters.lists.includes(list.id))
+      setFilters({ ...view.filters, lists: view.filters.lists.filter((id) => id !== list.id) });
+    refresh();
+  }
+
+  // ── Saved views ────────────────────────────────────────────────
+  function upsertView(v: ViewOption) {
+    setViews((prev) =>
+      [...prev.filter((x) => x.id !== v.id).map((x) => (v.isDefault ? { ...x, isDefault: false } : x)), v].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      ),
+    );
+  }
+
+  function saveViewAs() {
+    setPrompt({
+      title: "Save view",
+      description: "Saves the filters, status tab, sort, columns and rows per page.",
+      label: "View name",
+      initial: activeView ? `${activeView.name} (copy)` : "",
+      submit: "Save view",
+      maxLength: MAX_VIEW_NAME,
+      onSubmit: async (name) => {
+        const r = await saveNewView(name, view);
+        if (!r.ok) return r.error;
+        upsertView(r.value);
+        setActiveViewId(r.value.id);
+        toast.success(`View “${r.value.name}” saved`);
+        return null;
+      },
+    });
+  }
+
+  async function saveViewOver(v: ViewOption) {
+    const r = await saveViewChanges(v.id, { state: view });
+    if (!r.ok) return toast.error(r.error);
+    upsertView(r.value);
+    toast.success(`View “${r.value.name}” updated`);
+  }
+
+  function renameViewPrompt(v: ViewOption) {
+    setPrompt({
+      title: "Rename view",
+      label: "View name",
+      initial: v.name,
+      submit: "Rename",
+      maxLength: MAX_VIEW_NAME,
+      onSubmit: async (name) => {
+        const r = await saveViewChanges(v.id, { name });
+        if (!r.ok) return r.error;
+        upsertView(r.value);
+        return null;
+      },
+    });
+  }
+
+  async function toggleDefaultView(v: ViewOption) {
+    const r = await makeDefaultView(v.isDefault ? null : v.id);
+    if (!r.ok) return toast.error(r.error);
+    setViews((prev) => prev.map((x) => ({ ...x, isDefault: !v.isDefault && x.id === v.id })));
+    toast.success(v.isDefault ? "Prospects opens with All leads again" : `Prospects now opens with “${v.name}”`);
+  }
+
+  async function deleteView(v: ViewOption) {
+    if (!window.confirm(`Delete the view “${v.name}”? Your leads aren't affected.`)) return;
+    const r = await removeView(v.id);
+    if (!r.ok) return toast.error(r.error);
+    setViews((prev) => prev.filter((x) => x.id !== v.id));
+    if (activeViewId === v.id) setActiveViewId(null);
+    toast.success(`View “${v.name}” deleted`);
+  }
+
+  // ── Selection ──────────────────────────────────────────────────
   function toggleRow(id: string) {
     setSelected((prev) => {
       const next = new Set(prev);
@@ -356,11 +614,18 @@ export function Dashboard({
     });
   }
 
-  function onSort(key: SortKey) {
-    setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: FIRST_DIR[key] }));
+  async function selectAllMatching() {
+    try {
+      const r = await selectMatching(query);
+      setSelected(new Set(r.ids));
+      if (r.capped) toast.warning(`Selected the first ${r.ids.length} of ${r.total}`, { description: "Bulk actions are capped there." });
+    } catch {
+      toast.error("Couldn't select all matching leads");
+    }
   }
+  const pageAllSelected = rows.length > 0 && rows.every((r) => selected.has(r.id));
 
-  // ── Drawer navigation ──────────────────────────────────────────
+  // ── Drawer navigation (J/K crosses page boundaries) ─────────────
   const goTo = useCallback(
     (delta: 1 | -1) => {
       if (rows.length === 0) return;
@@ -368,10 +633,22 @@ export function Dashboard({
       if (activeIndex >= 0) target = activeIndex + delta;
       // active lead dropped out of the view (e.g. status changed): the row now at its old slot is "next"
       else target = delta === 1 ? lastIndex.current : lastIndex.current - 1;
+      if (!focusLeadIds) {
+        if (target >= rows.length && (page + 1) * view.pageSize < data.total) {
+          pendingSelect.current = "first";
+          setPage(page + 1);
+          return;
+        }
+        if (target < 0 && page > 0) {
+          pendingSelect.current = "last";
+          setPage(page - 1);
+          return;
+        }
+      }
       target = Math.max(0, Math.min(rows.length - 1, target));
-      setActiveId(rows[target].id);
+      setActive(rows[target]);
     },
-    [rows, activeIndex, setActiveId],
+    [rows, activeIndex, setActive, focusLeadIds, page, view.pageSize, data.total],
   );
 
   // Focus mode: when the active lead's queued tasks are all settled (call logged, task done/skipped),
@@ -391,14 +668,14 @@ export function Dashboard({
       if (leadId !== activeId) return;
       const at = focusLeadIds.indexOf(leadId);
       const order = [...focusLeadIds.slice(at + 1), ...focusLeadIds.slice(0, at)];
-      const next = order.find((id) => !done.has(id) && rows.some((r) => r.id === id));
-      if (next) setActiveId(next);
+      const next = order.map((id) => rows.find((r) => r.id === id)).find((r) => r && !done.has(r.id));
+      if (next) setActive(next);
       else {
-        setActiveId(null);
+        setActive(null);
         toast.success("Focus queue cleared", { description: "Every task due today is done." });
       }
     },
-    [focusLeadIds, focusTasksByLead, focusDone, activeId, rows, setActiveId],
+    [focusLeadIds, focusTasksByLead, focusDone, activeId, rows, setActive],
   );
 
   // ── Keyboard: J/K next/prev, 1–8 outcomes, T timer, Esc close ──
@@ -414,7 +691,7 @@ export function Dashboard({
         e.preventDefault();
         if (isField) el?.blur(); // first Esc leaves the notes box (triggers auto-save)
         else if (pickerPresets) setPickerPresets(null);
-        else setActiveId(null);
+        else setActive(null);
         return;
       }
       if (isField) return;
@@ -448,28 +725,38 @@ export function Dashboard({
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activeId, goTo, logOutcome, toggleTimer, pickerPresets, setActiveId]);
+  }, [activeId, goTo, logOutcome, toggleTimer, pickerPresets, setActive]);
 
-  const isDefault = sameFilters(filters, DEFAULT_FILTERS);
+  const filtersDefault = JSON.stringify(view.filters) === JSON.stringify(DEFAULT_FILTERS);
+  const position =
+    activeIndex < 0
+      ? null
+      : focusLeadIds
+        ? { index: activeIndex, total: rows.length }
+        : { index: page * view.pageSize + activeIndex, total: data.total };
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <TopBar
         active={focusLeadIds ? "tasks" : "prospects"}
-        meta={focusLeadIds ? "Focus mode" : `${leads.length} leads in database`}
+        meta={focusLeadIds ? "Focus mode" : `${data.dbTotal} leads in database`}
         onFindLeads={focusLeadIds ? undefined : () => setScraperOpen(true)}
       />
       <ScraperDialog open={scraperOpen} onOpenChange={setScraperOpen} provider={provider} onComplete={onScrapeComplete} />
+      <NameDialog prompt={prompt} onClose={() => setPrompt(null)} />
 
       <div className="flex min-h-0 flex-1">
         {!focusLeadIds && (
           <FilterRail
-            filters={filters}
+            filters={view.filters}
             onChange={setFilters}
             onReset={() => setFilters(DEFAULT_FILTERS)}
-            isDefault={isDefault}
-            options={options}
-            counts={counts}
+            isDefault={filtersDefault}
+            options={data.options}
+            counts={data.counts}
+            lists={data.lists}
+            onRenameList={renameListPrompt}
+            onDeleteList={deleteList}
           />
         )}
 
@@ -480,7 +767,7 @@ export function Dashboard({
               total={focusLeadIds.length}
               onResume={() => {
                 const next = rows.find((r) => !focusDone.has(r.id));
-                if (next) setActiveId(next.id);
+                if (next) setActive(next);
               }}
             />
           ) : (
@@ -492,20 +779,20 @@ export function Dashboard({
                     key={t.id}
                     type="button"
                     onClick={() => setTab(t.id)}
-                    aria-current={tab === t.id ? "page" : undefined}
+                    aria-current={view.tab === t.id ? "page" : undefined}
                     className={cn(
                       "-mb-px flex h-10 items-center gap-1.5 border-b-2 border-transparent text-[13px] text-muted-foreground transition-colors hover:text-foreground",
-                      tab === t.id && "border-blue-600 font-medium text-foreground",
+                      view.tab === t.id && "border-blue-600 font-medium text-foreground",
                     )}
                   >
                     {t.label}
                     <span
                       className={cn(
                         "rounded-full bg-muted px-1.5 py-px text-[11px] tabular-nums",
-                        tab === t.id && "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+                        view.tab === t.id && "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
                       )}
                     >
-                      {counts.tabs[t.id]}
+                      {data.counts.tabs[t.id]}
                     </span>
                   </button>
                 ))}
@@ -513,23 +800,70 @@ export function Dashboard({
 
               {/* Toolbar / bulk bar */}
               <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-                <div className="relative w-72">
+                <ViewsMenu
+                  views={views}
+                  activeId={activeViewId}
+                  modified={modified}
+                  onApply={(v) => applyView(v.state, v.id)}
+                  onApplyBuiltIn={() => applyView(DEFAULT_VIEW, null)}
+                  onSaveChanges={saveViewOver}
+                  onSaveAs={saveViewAs}
+                  onRename={renameViewPrompt}
+                  onToggleDefault={toggleDefaultView}
+                  onDelete={deleteView}
+                />
+                <div className="relative w-64">
                   <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
-                    value={filters.search}
-                    onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search name, phone, address…"
                     className="h-7 pl-7 text-[13px]"
                     aria-label="Search leads"
+                    maxLength={200}
                   />
                 </div>
 
                 {selected.size > 0 ? (
-                  <div className="flex items-center gap-2 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
-                    <span className="font-medium text-blue-800 tabular-nums dark:text-blue-200">{selected.size} selected</span>
+                  <div className="flex min-w-0 items-center gap-2 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
+                    <span className="font-medium whitespace-nowrap text-blue-800 tabular-nums dark:text-blue-200">
+                      {selected.size} selected
+                    </span>
+                    {pageAllSelected && selected.size < data.total && (
+                      <button
+                        type="button"
+                        onClick={selectAllMatching}
+                        className="whitespace-nowrap text-blue-700 underline-offset-2 hover:underline dark:text-blue-300"
+                      >
+                        Select all {data.total}
+                      </button>
+                    )}
                     <Button size="sm" onClick={queueSelected} className="bg-blue-600 text-white hover:bg-blue-700">
-                      <ListPlus /> Add to call queue
+                      <ListTodo /> Call queue
                     </Button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="sm" variant="outline" className="bg-background">
+                          <ListPlus /> Add to list
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="min-w-56">
+                        <DropdownMenuLabel>Add {plural(selected.size, "lead")} to</DropdownMenuLabel>
+                        {data.lists.map((l) => (
+                          <DropdownMenuItem key={l.id} onSelect={() => addSelectedToList(l)} className="justify-between gap-3">
+                            <span className="truncate">{l.name}</span>
+                            <span className="text-[11px] text-muted-foreground tabular-nums">{l.size}</span>
+                          </DropdownMenuItem>
+                        ))}
+                        {data.lists.length > 0 && <DropdownMenuSeparator />}
+                        <DropdownMenuItem onSelect={newListFromSelection}>New list…</DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                    {listFilter && (
+                      <Button size="sm" variant="outline" className="bg-background" onClick={() => removeSelectedFromList(listFilter)}>
+                        <ListMinus /> Remove from “{listFilter.name}”
+                      </Button>
+                    )}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <Button size="sm" variant="outline" className="bg-background">
@@ -537,9 +871,7 @@ export function Dashboard({
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" className="min-w-60">
-                        <DropdownMenuLabel>
-                          Enrol {selected.size} lead{selected.size === 1 ? "" : "s"} in
-                        </DropdownMenuLabel>
+                        <DropdownMenuLabel>Enrol {plural(selected.size, "lead")} in</DropdownMenuLabel>
                         {cadences.length === 0 ? (
                           <DropdownMenuItem asChild>
                             <Link href="/cadences">No cadences yet. Build one</Link>
@@ -567,11 +899,9 @@ export function Dashboard({
                   </div>
                 ) : null}
 
-                <div className="ml-auto flex items-center gap-3">
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {rows.length} of {leads.length} leads
-                  </span>
-                  <Button variant="outline" size="default" onClick={exportCsv} disabled={rows.length === 0 && selected.size === 0}>
+                <div className="ml-auto flex items-center gap-2">
+                  <ColumnsMenu columns={view.columns} onChange={setColumns} />
+                  <Button variant="outline" onClick={exportCsv} disabled={data.total === 0 && selected.size === 0}>
                     <Download /> Export CSV{selected.size > 0 ? ` (${selected.size})` : ""}
                   </Button>
                 </div>
@@ -581,7 +911,8 @@ export function Dashboard({
 
           <LeadsTable
             rows={rows}
-            sort={sort}
+            columns={view.columns}
+            sort={view.sort}
             onSort={onSort}
             selected={selected}
             onToggleRow={toggleRow}
@@ -589,7 +920,7 @@ export function Dashboard({
             activeId={activeId}
             recentIds={recentIds}
             dimIds={focusLeadIds ? focusDone : undefined}
-            onOpen={setActiveId}
+            onOpen={(id) => setActive(rows.find((r) => r.id === id) ?? null)}
             onStatusChange={changeStatus}
             hours={hours}
             now={now}
@@ -603,28 +934,40 @@ export function Dashboard({
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground">
-                  No leads match these filters.
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setFilters(DEFAULT_FILTERS);
-                      setTab("all");
-                    }}
-                  >
-                    Reset filters
-                  </Button>
+                  {loading ? "Loading…" : "No leads match these filters."}
+                  {!loading && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setFilters(DEFAULT_FILTERS);
+                        setTab("all");
+                      }}
+                    >
+                      Reset filters
+                    </Button>
+                  )}
                 </div>
               )
             }
           />
+          {!focusLeadIds && (
+            <Pager
+              page={page}
+              pageSize={view.pageSize}
+              total={data.total}
+              loading={loading}
+              onPage={setPage}
+              onPageSize={setPageSize}
+            />
+          )}
         </main>
       </div>
 
       {activeLead && (
         <CockpitDrawer
           lead={activeLead}
-          position={activeIndex >= 0 ? { index: activeIndex, total: rows.length } : null}
+          position={position}
           now={now}
           timer={timer}
           onTimerToggle={toggleTimer}
@@ -633,15 +976,15 @@ export function Dashboard({
           onPickCallback={(at) => logOutcome(activeLead.id, "CALLBACK", at)}
           onCancelCallback={() => setPickerPresets(null)}
           activityKey={activityKey}
-          onClose={() => setActiveId(null)}
+          onClose={() => setActive(null)}
           onNext={() => goTo(1)}
           onPrev={() => goTo(-1)}
           onOutcome={(o) => logOutcome(activeLead.id, o)}
           onStatusChange={(st) => changeStatus(activeLead.id, st)}
           onSaveNotes={(n) => saveNotes(activeLead.id, n)}
           onRemoveActivity={undo}
-          onClearDnc={() => flag(activeLead.id, () => clearDoNotCall(activeLead.id), "Do-not-call cleared")}
-          onPhoneOk={() => flag(activeLead.id, () => markPhoneOk(activeLead.id), "Phone marked OK")}
+          onClearDnc={() => flag(() => clearDoNotCall(activeLead.id), "Do-not-call cleared")}
+          onPhoneOk={() => flag(() => markPhoneOk(activeLead.id), "Phone marked OK")}
           focus={!!focusLeadIds && activeIndex >= 0}
           onTasksLoaded={onTasksLoaded}
           hours={hours.get(activeLead.id)}
@@ -649,6 +992,7 @@ export function Dashboard({
           onLeadUpdated={(lead) => {
             replaceLead(lead);
             bumpActivity(); // hours changes can move open call tasks
+            refresh();
           }}
           cadences={cadences}
           onCadenceChanged={onCadenceChanged}
