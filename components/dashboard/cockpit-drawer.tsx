@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Activity, CallOutcome, CrmStatus, Lead, Task } from "@prisma/client";
 import {
   Ban,
@@ -37,10 +37,12 @@ import {
   formatDuration,
 } from "@/lib/outcomes";
 import { formatPhone, toTelHref } from "@/lib/phone";
+import type { CadenceOption, LeadEnrollment } from "@/lib/cadences";
 import { buildScript, qualificationHeadline, scriptToText } from "@/lib/pitch";
 import { scoreReasons } from "@/lib/scoring";
 import { Kbd, OpenBadge, RatingCell, ScorePill, WebsiteBadge, type HoursInfo } from "./badges";
 import type { CallTimer } from "./dashboard";
+import { LeadCadence, currentStepOf } from "./lead-cadence";
 import { LeadHours } from "./lead-hours";
 import { LeadTasks } from "./lead-tasks";
 import { StatusSelect } from "./status-select";
@@ -76,6 +78,9 @@ type Props = {
   clock: number;
   /** a lead change made inside the drawer (opening hours) */
   onLeadUpdated: (lead: Lead) => void;
+  /** cadences the lead can be added to */
+  cadences: CadenceOption[];
+  onCadenceChanged: (leadId: string, enrolled: boolean) => void;
 };
 
 async function copy(text: string, what: string) {
@@ -356,8 +361,18 @@ export function CockpitDrawer({
   hours,
   clock,
   onLeadUpdated,
+  cadences,
+  onCadenceChanged,
 }: Props) {
-  const script = useMemo(() => buildScript(lead), [lead]);
+  // the live cadence step's own script (if any) replaces the default pitch
+  const [step, setStep] = useState<{ leadId: string; label: string; script: string | null } | null>(null);
+  const onEnrollmentsLoaded = useCallback((leadId: string, list: LeadEnrollment[]) => {
+    const live = list.find((e) => e.status !== "FINISHED");
+    const s = currentStepOf(live);
+    setStep(s && live ? { leadId, label: `${live.cadence.name} · step ${s.position}`, script: s.type === "CALL" ? s.script : null } : null);
+  }, []);
+  const stepScript = step?.leadId === lead.id && step.script ? step : null;
+  const script = useMemo(() => buildScript(lead, stepScript?.script), [lead, stepScript?.script]);
   const reasons = useMemo(() => scoreReasons(lead), [lead]);
   const headline = qualificationHeadline(lead);
   const hasPrev = position !== null ? position.index > 0 : position === null;
@@ -505,6 +520,18 @@ export function CockpitDrawer({
           <LeadTasks leadId={lead.id} refreshKey={activityKey} doNotCall={lead.doNotCall} onLoaded={onTasksLoaded} />
         </section>
 
+        {/* Cadence */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadCadence
+            leadId={lead.id}
+            refreshKey={activityKey}
+            doNotCall={lead.doNotCall}
+            cadences={cadences}
+            onLoaded={onEnrollmentsLoaded}
+            onChanged={onCadenceChanged}
+          />
+        </section>
+
         {/* Opening hours */}
         <section className="border-b border-border px-5 py-3">
           <LeadHours key={lead.id} lead={lead} info={hours} clock={clock} onUpdated={onLeadUpdated} />
@@ -546,7 +573,16 @@ export function CockpitDrawer({
               </Button>
             }
           >
-            Cold call script
+            {stepScript ? (
+              <>
+                Cold call script
+                <span className="ml-1.5 rounded bg-blue-100 px-1.5 py-px text-[10px] font-medium tracking-normal normal-case text-blue-800 dark:bg-blue-500/20 dark:text-blue-200">
+                  {stepScript.label}
+                </span>
+              </>
+            ) : (
+              "Cold call script"
+            )}
           </SectionTitle>
           <blockquote className="rounded-md border-l-2 border-blue-600 bg-zinc-50 px-3.5 py-3 text-[13px] leading-relaxed dark:bg-zinc-900/60">
             {script.map((s, i) =>

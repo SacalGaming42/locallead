@@ -70,8 +70,14 @@ const BODY: Record<Lead["websiteStatus"], string> = {
     "I have a couple of quick ideas to put your Google reputation front and center—mind if I send them over?",
 };
 
-/** Builds the cold-call script as segments so variables can be highlighted in the UI. */
-export function buildScript(lead: PitchLead): ScriptSegment[] {
+/** Variables a cadence step's own script can use, e.g. "Hi, is this {businessName}?". */
+export const SCRIPT_VARIABLES = ["businessName", "reviewCount", "rating", "categoryPhrase", "city", "area", "platform"] as const;
+
+/**
+ * Builds the cold-call script as segments so variables can be highlighted in the UI.
+ * `template` (a cadence step's script) replaces the default pitch; unknown {variables} are left as typed.
+ */
+export function buildScript(lead: PitchLead, template?: string | null): ScriptSegment[] {
   const vars: Record<string, string> = {
     businessName: lead.businessName,
     reviewCount: String(lead.reviewCount),
@@ -79,15 +85,17 @@ export function buildScript(lead: PitchLead): ScriptSegment[] {
     city: lead.city,
     area: lead.neighborhood ?? lead.city,
     platform: socialPlatform(lead.websiteUrl) ?? "social media",
+    rating: lead.rating !== null ? lead.rating.toFixed(1) : "",
   };
-  const template = (lead.reviewCount >= 5 ? OPENER_REVIEWS : OPENER_NO_REVIEWS) + BODY[lead.websiteStatus];
+  template ||= (lead.reviewCount >= 5 ? OPENER_REVIEWS : OPENER_NO_REVIEWS) + BODY[lead.websiteStatus];
 
   const segments: ScriptSegment[] = [];
   const re = /\{(\w+)\}/g;
   let last = 0;
   for (let m = re.exec(template); m; m = re.exec(template)) {
     if (m.index > last) segments.push({ text: template.slice(last, m.index) });
-    segments.push({ text: vars[m[1]] ?? m[0], variable: true });
+    if (vars[m[1]] === undefined) segments.push({ text: m[0] });
+    else segments.push({ text: vars[m[1]], variable: true });
     last = m.index + m[0].length;
   }
   if (last < template.length) segments.push({ text: template.slice(last) });

@@ -1,8 +1,47 @@
 "use server";
 
-import type { Activity, CallOutcome, CrmStatus, Lead, Task, TaskPriority, TaskStatus, TaskType } from "@prisma/client";
+import type {
+  Activity,
+  Cadence,
+  CadenceStatus,
+  CallOutcome,
+  CrmStatus,
+  Lead,
+  Task,
+  TaskPriority,
+  TaskStatus,
+  TaskType,
+} from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { changeStatus, leadActivity, logCall, removeActivity, setLeadFlags, type LogCallResult } from "@/lib/activity";
+import {
+  MAX_CADENCE_DESCRIPTION,
+  MAX_CADENCE_NAME,
+  MAX_DELAY_MINUTES,
+  MAX_STEPS,
+  MAX_STEP_NOTE,
+  MAX_STEP_SCRIPT,
+  STEP_TYPES,
+  type StepInput,
+} from "@/lib/cadence-meta";
+import {
+  CadenceError,
+  cadenceOptions,
+  cadenceOverview,
+  createCadence,
+  deleteCadence,
+  enrolLeads,
+  leadEnrollments,
+  setCadenceStatus,
+  updateCadence,
+  updateEnrollments,
+  type CadenceDetail,
+  type CadenceInput,
+  type CadenceOption,
+  type EnrolResult,
+  type EnrollmentAction,
+  type LeadEnrollment,
+} from "@/lib/cadences";
 import { isWeeklyHours, type WeeklyHours } from "@/lib/hours";
 import { refreshLeadHours, setManualHours } from "@/lib/lead-hours";
 import { CRM_STATUSES } from "@/lib/leads";
@@ -184,4 +223,96 @@ export async function fetchLeadHours(leadId: string): Promise<HoursResult & { fo
   } catch (e) {
     throw new Error(e instanceof ScrapeBlockedError ? e.message : "Couldn't read hours from Google Maps");
   }
+}
+
+// ── Cadences ──────────────────────────────────────────────────────
+
+/** CadenceError messages are written for the user; anything else stays generic. */
+async function cadenceCall<T>(fn: () => Promise<T>, fallback: string): Promise<T> {
+  try {
+    return await fn();
+  } catch (e) {
+    throw new Error(e instanceof CadenceError ? e.message : fallback);
+  }
+}
+
+function optionalText(v: unknown, max: number, what: string): string | null {
+  if (v === null || v === undefined) return null;
+  if (typeof v !== "string" || v.length > max) throw new Error(`Invalid ${what}`);
+  return v.trim() || null;
+}
+
+function parseCadenceInput(input: unknown): CadenceInput {
+  const i = input as Partial<CadenceInput> | null;
+  if (!i || typeof i !== "object") throw new Error("Invalid cadence");
+  const name = typeof i.name === "string" ? i.name.trim() : "";
+  if (!name || name.length > MAX_CADENCE_NAME) throw new Error("Give the cadence a name (up to 80 characters)");
+  if (!Array.isArray(i.steps) || i.steps.length === 0 || i.steps.length > MAX_STEPS)
+    throw new Error(`A cadence needs 1 to ${MAX_STEPS} steps`);
+  const ids = new Set<string>();
+  const steps: StepInput[] = i.steps.map((raw) => {
+    const st = raw as Partial<StepInput>;
+    if (!st || !STEP_TYPES.some((t) => t.id === st.type)) throw new Error("Invalid step type");
+    if (!TASK_PRIORITIES.includes(st.priority as TaskPriority)) throw new Error("Invalid step priority");
+    if (!Number.isInteger(st.delayMinutes) || st.delayMinutes! < 0 || st.delayMinutes! > MAX_DELAY_MINUTES)
+      throw new Error("Step waits must be between 0 minutes and 90 days");
+    if (st.id !== undefined) {
+      assertId(st.id);
+      if (ids.has(st.id)) throw new Error("Invalid steps");
+      ids.add(st.id);
+    }
+    return {
+      id: st.id,
+      type: st.type!,
+      priority: st.priority!,
+      delayMinutes: st.delayMinutes!,
+      note: optionalText(st.note, MAX_STEP_NOTE, "step note"),
+      script: optionalText(st.script, MAX_STEP_SCRIPT, "step script"),
+    };
+  });
+  return { name, description: optionalText(i.description, MAX_CADENCE_DESCRIPTION, "description"), steps };
+}
+
+export async function getCadenceOptions(): Promise<CadenceOption[]> {
+  return cadenceOptions();
+}
+
+export async function getCadenceOverview(): Promise<CadenceDetail[]> {
+  return cadenceOverview();
+}
+
+/** Create (id null) or update a cadence with its steps. */
+export async function saveCadence(id: string | null, input: CadenceInput): Promise<Cadence> {
+  if (id !== null) assertId(id);
+  const parsed = parseCadenceInput(input);
+  return cadenceCall(() => (id ? updateCadence(id, parsed) : createCadence(parsed)), "Couldn't save cadence");
+}
+
+export async function changeCadenceStatus(id: string, status: CadenceStatus): Promise<Cadence> {
+  assertId(id);
+  if (!["ACTIVE", "PAUSED", "ARCHIVED"].includes(status)) throw new Error("Invalid cadence status");
+  return cadenceCall(() => setCadenceStatus(id, status), "Couldn't update cadence");
+}
+
+export async function removeCadence(id: string): Promise<void> {
+  assertId(id);
+  return cadenceCall(() => deleteCadence(id), "Couldn't delete cadence");
+}
+
+/** Bulk enrol from the Prospects table or the cockpit. Unsuitable leads are skipped and counted. */
+export async function enrolInCadence(cadenceId: string, leadIds: string[]): Promise<EnrolResult> {
+  assertId(cadenceId);
+  assertIds(leadIds);
+  return cadenceCall(() => enrolLeads(cadenceId, leadIds), "Couldn't add leads to the cadence");
+}
+
+export async function updateLeadEnrollments(ids: string[], action: EnrollmentAction): Promise<number> {
+  assertIds(ids);
+  if (!["pause", "resume", "finish", "remove"].includes(action)) throw new Error("Invalid action");
+  return cadenceCall(() => updateEnrollments(ids, action), "Couldn't update enrollments");
+}
+
+export async function getLeadEnrollments(leadId: string): Promise<LeadEnrollment[]> {
+  assertId(leadId);
+  return leadEnrollments(leadId);
 }

@@ -5,6 +5,7 @@
  */
 import type { Activity, CallOutcome, CrmStatus, Lead, Prisma, Task } from "@prisma/client";
 import { prisma } from "./db";
+import { cadenceAfterCall, cadenceAfterStatusChange, cadenceAfterUndo, enrollmentsEndedBy, type CadenceEffect } from "./cadences";
 import { CONTACTED_STATUSES } from "./leads";
 import { snapCallTime } from "./hours";
 import { OUTCOME_BY_ID } from "./outcomes";
@@ -28,11 +29,14 @@ export type LogCallResult = {
   tasksSettled: number;
   /** the call task created for a CALLBACK with a time */
   taskCreated: Task | null;
+  /** next cadence step scheduled, cadences finished or exited */
+  cadence: CadenceEffect;
 };
 
 /**
  * Log a call: one CALL activity + the lead's status and phone/DNC flags, in one transaction.
- * Also settles the lead's open tasks and, for a timed CALLBACK, schedules a call task.
+ * Also settles the lead's open tasks, schedules a call task for a timed CALLBACK, and moves the lead's
+ * cadence on (next step, or exit on Interested / Meeting / Not interested / DNC / Wrong number).
  */
 export async function logCall(input: LogCallInput): Promise<LogCallResult> {
   const def = OUTCOME_BY_ID[input.outcome];
@@ -85,18 +89,29 @@ export async function logCall(input: LogCallInput): Promise<LogCallResult> {
           })
         : null;
 
-    return { lead: updated, activity, tasksSettled, taskCreated };
+    const cadence = await cadenceAfterCall(
+      tx,
+      { leadId: lead.id, activityId: activity.id, outcome: def.id, callbackAt: activity.callbackAt },
+      now,
+    );
+
+    return { lead: updated, activity, tasksSettled, taskCreated, cadence };
   });
 }
 
-/** Manual status change from a dropdown: logged as a STATUS_CHANGE activity. */
+/**
+ * Manual status change from a dropdown: logged as a STATUS_CHANGE activity.
+ * Interested / Meeting booked / Not interested also end the lead's cadence (undo brings it back).
+ */
 export async function changeStatus(leadId: string, status: CrmStatus): Promise<Lead> {
   return prisma.$transaction(async (tx) => {
     const lead = await tx.lead.findUniqueOrThrow({ where: { id: leadId } });
     if (lead.crmStatus === status) return lead;
-    await tx.activity.create({
-      data: { leadId, type: "STATUS_CHANGE", fromStatus: lead.crmStatus, toStatus: status },
+    const now = new Date();
+    const activity = await tx.activity.create({
+      data: { leadId, type: "STATUS_CHANGE", fromStatus: lead.crmStatus, toStatus: status, createdAt: now },
     });
+    await cadenceAfterStatusChange(tx, { leadId, activityId: activity.id, toStatus: status }, now);
     return tx.lead.update({
       where: { id: leadId },
       data: {
@@ -119,9 +134,12 @@ export async function removeActivity(activityId: string): Promise<{ lead: Lead; 
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     });
     const reverted = latest?.id === act.id && act.fromStatus !== null;
-    // tasks this call completed go back to scheduled; tasks it created (callbacks) cascade-delete with it
+    // tasks this call completed go back to scheduled; tasks it created (callbacks, next cadence steps)
+    // cascade-delete with it; cadences it ended or moved on go back to where they were
     await reopenTasksSettledBy(tx, act.id);
+    const ended = await enrollmentsEndedBy(tx, act.id);
     await tx.activity.delete({ where: { id: act.id } });
+    await cadenceAfterUndo(tx, act.leadId, ended, new Date());
 
     const calls = await tx.activity.findMany({
       where: { leadId: act.leadId, type: "CALL" },
