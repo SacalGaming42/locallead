@@ -23,7 +23,8 @@
     "db:verify-funnel": "tsx scripts/verify-funnel.ts",
     "db:verify-scale": "tsx scripts/verify-scale.ts",
     "db:verify-deals": "tsx scripts/verify-deals.ts",
-    "hours:fetch": "tsx scripts/fetch-hours.ts"
+    "hours:fetch": "tsx scripts/fetch-hours.ts",
+    "websites:recheck": "tsx scripts/recheck-websites.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

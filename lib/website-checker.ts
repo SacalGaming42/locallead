@@ -171,8 +171,10 @@ export async function classifyWebsite(rawUrl?: string | null, options: CheckOpti
 
   // 3. HTTPS failed (TLS error, refused, 4xx/5xx on the https vhost): does plain HTTP work?
   //    A timeout on a listed https:// URL is final; a listed http:// URL still gets its own try.
+  let httpError = secure.reason === "http";
   if (secure.reason !== "timeout" || url.startsWith("http://")) {
     const plain = await probe(httpsUrl.replace(/^https:\/\//i, "http://"), opts);
+    if (!plain.ok && plain.reason === "http") httpError = true;
     if (plain.ok) {
       if (isSocialUrl(plain.finalUrl)) return { websiteUrl: plain.finalUrl, websiteStatus: "SOCIAL_ONLY" };
       if (plain.finalUrl.startsWith("https://"))
@@ -181,6 +183,15 @@ export async function classifyWebsite(rawUrl?: string | null, options: CheckOpti
     }
   }
 
-  // 4. dead link: DNS/network error, timeout or HTTP >= 400
+  // 4. The listed link is a page deep inside the site that answers with an HTTP error (often a page the
+  //    business moved, e.g. /bar-cafe/x → /dining/x): the site itself may be fine, so judge its homepage.
+  //    Network errors and timeouts are host-wide, so they skip this.
+  const u = new URL(url);
+  if (httpError && (u.pathname !== "/" || u.search !== "")) {
+    const home = await classifyWebsite(`${u.protocol}//${u.host}/`, opts);
+    if (home.websiteStatus !== "BROKEN") return home;
+  }
+
+  // 5. dead link: DNS/network error, timeout or HTTP >= 400
   return { websiteUrl: url, websiteStatus: "BROKEN" };
 }
