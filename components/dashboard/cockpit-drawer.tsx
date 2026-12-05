@@ -43,6 +43,7 @@ import { scoreReasons } from "@/lib/scoring";
 import { Kbd, OpenBadge, RatingCell, ScorePill, WebsiteBadge, type HoursInfo } from "./badges";
 import type { CallTimer } from "./dashboard";
 import { LeadCadence, currentStepOf } from "./lead-cadence";
+import { LeadDeals } from "./lead-deals";
 import { LeadHours } from "./lead-hours";
 import { LeadTasks } from "./lead-tasks";
 import { StatusSelect } from "./status-select";
@@ -530,6 +531,11 @@ export function CockpitDrawer({
             onLoaded={onEnrollmentsLoaded}
             onChanged={onCadenceChanged}
           />
+        </section>
+
+        {/* Deals */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadDeals lead={lead} refreshKey={activityKey} now={now} />
         </section>
 
         {/* Opening hours */}

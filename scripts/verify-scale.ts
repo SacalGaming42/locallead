@@ -257,7 +257,7 @@ async function main() {
   await logCall({ leadId: callLead.id, outcome: "INTERESTED", durationSec: 120 });
   const listForBackup = await createList("Scale test backup list", [callLead.id]);
   const backup = await exportBackup();
-  check("backup has every table", Object.keys(backup.data).length === 10 && backup.counts.leads === (await prisma.lead.count()));
+  check("backup has every table", Object.keys(backup.data).length === 11 && backup.counts.leads === (await prisma.lead.count()));
   const json = JSON.parse(JSON.stringify(backup)); // what goes over the wire
   check("backup parses back", parseBackup(json).leads.length === backup.counts.leads);
 

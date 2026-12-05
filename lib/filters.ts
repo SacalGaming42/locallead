@@ -54,7 +54,8 @@ export const DEFAULT_FILTERS: Filters = {
 
 type Facet = "categories" | "areas" | "websiteStatuses" | "hoursStates" | "lists" | "tab";
 
-function norm(s: string): string {
+/** Lower-case, accents stripped ("Instalații" → "instalatii"): search matches with or without diacritics. */
+export function norm(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 

@@ -23,6 +23,14 @@ import {
   type Dimension,
   type Period,
 } from "@/lib/funnel";
+import {
+  DEAL_STAGES,
+  OPEN_STAGES,
+  formatMoney,
+  formatMoneyShort,
+  pipelineStats,
+  type PipelineStats,
+} from "@/lib/deal-meta";
 import { formatDuration } from "@/lib/outcomes";
 import type { ReportData } from "@/lib/reports";
 import { cn } from "@/lib/utils";
@@ -83,6 +91,7 @@ export function ReportsBoard({ data, now }: { data: ReportData; now: number }) {
   const rows = useMemo(() => breakdown(calls, data.leads, dim, cadenceNames), [calls, data.leads, dim, cadenceNames]);
   const today = dayKey(now);
   const dialsToday = useMemo(() => data.calls.filter((c) => dayKey(c.at) === today).length, [data.calls, today]);
+  const pipeline = useMemo(() => pipelineStats(data.deals, period, now), [data.deals, period, now]);
 
   const l = totals.leads;
   return (
@@ -98,7 +107,7 @@ export function ReportsBoard({ data, now }: { data: ReportData; now: number }) {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {data.calls.length === 0 ? (
+        {data.calls.length === 0 && data.deals.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-24 text-sm text-muted-foreground">
             <BarChart3 className="size-6" />
             No calls logged yet. Log outcomes in the cockpit and the funnel fills in here.
@@ -109,7 +118,7 @@ export function ReportsBoard({ data, now }: { data: ReportData; now: number }) {
         ) : (
           <div className="space-y-5 p-4">
             {/* Effort */}
-            <div className="flex flex-wrap gap-2">
+            <div className={cn("flex flex-wrap gap-2", data.calls.length === 0 && "hidden")}>
               <Stat label="Dials" value={totals.dials} hint={`${l.dialed} lead${l.dialed === 1 ? "" : "s"}`} />
               <Stat label="Connects" value={totals.connects} hint={`${fmtRate(rate(totals.connects, totals.dials))} connect rate`} />
               <Stat label="Conversations" value={totals.conversations} hint={`${fmtRate(rate(totals.conversations, totals.connects))} of connects`} />
@@ -119,12 +128,16 @@ export function ReportsBoard({ data, now }: { data: ReportData; now: number }) {
               <DialGoal dialsToday={dialsToday} className="ml-auto" />
             </div>
 
-            <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-              <FunnelChart totals={totals} />
-              <TrendCharts buckets={series.buckets} unit={series.unit} />
-            </div>
+            {data.calls.length > 0 && (
+              <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                <FunnelChart totals={totals} />
+                <TrendCharts buckets={series.buckets} unit={series.unit} />
+              </div>
+            )}
 
-            <BreakdownTable rows={rows} dim={dim} onDim={setDim} />
+            {data.calls.length > 0 && <BreakdownTable rows={rows} dim={dim} onDim={setDim} />}
+
+            {data.deals.length > 0 && <PipelineSection stats={pipeline} />}
           </div>
         )}
       </div>
@@ -391,6 +404,73 @@ function BreakdownTable({ rows, dim, onDim }: { rows: BreakdownRow[]; dim: Dimen
           </table>
         </div>
       )}
+    </section>
+  );
+}
+
+// ── Deals pipeline ─────────────────────────────────────────────────
+
+function BarList({ rows, empty }: { rows: { key: string; label: string; n: number; value: number }[]; empty: string }) {
+  const max = Math.max(1, ...rows.map((r) => r.value));
+  if (rows.every((r) => r.n === 0)) return <p className="py-4 text-center text-xs text-muted-foreground">{empty}</p>;
+  return (
+    <ol className="space-y-2">
+      {rows.map((r) => (
+        <li key={r.key} title={`${r.label}: ${r.n} deal${r.n === 1 ? "" : "s"}, ${formatMoney(r.value)}`}>
+          <div className="mb-1 flex items-baseline justify-between gap-2 text-xs">
+            <span className="font-medium">{r.label}</span>
+            <span className="tabular-nums">
+              <span className="font-semibold">{formatMoney(r.value)}</span>
+              <span className="ml-2 text-muted-foreground">
+                {r.n} deal{r.n === 1 ? "" : "s"}
+              </span>
+            </span>
+          </div>
+          <div className="h-3 rounded-r-[4px] bg-muted/60">
+            {r.value > 0 && <div className={cn("h-full rounded-r-[4px]", BAR)} style={{ width: `${Math.max((r.value / max) * 100, 0.8)}%` }} />}
+          </div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function PipelineSection({ stats }: { stats: PipelineStats }) {
+  const stages = DEAL_STAGES.filter((s) => OPEN_STAGES.includes(s.id)).map((s) => ({
+    key: s.id,
+    label: s.label,
+    n: stats.byStage[s.id].count,
+    value: stats.byStage[s.id].value,
+  }));
+  const lost = stats.lostReasons.map((r) => ({ key: r.id || "none", label: r.label, n: r.count, value: r.value }));
+  return (
+    <section aria-label="Deals pipeline" className="space-y-3 rounded-md border border-border p-3">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-[13px] font-semibold">Deals</h2>
+        <Link href="/deals" className="text-xs text-muted-foreground hover:text-foreground hover:underline">
+          Open the pipeline
+        </Link>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Stat label="Open pipeline" value={formatMoneyShort(stats.open.value)} hint={`${stats.open.count} open`} />
+        <Stat label="Weighted" value={formatMoneyShort(stats.open.weighted)} hint="value × win chance" />
+        <Stat label="Won" value={formatMoneyShort(stats.won.value)} hint={`${stats.won.count} in this period`} />
+        <Stat label="Win rate" value={fmtRate(stats.winRate)} hint={`${stats.won.count} won · ${stats.lost.count} lost`} />
+        <Stat label="Avg won deal" value={stats.avgWon === null ? "—" : formatMoney(stats.avgWon)} />
+        <Stat label="Days to win" value={stats.avgDaysToWin ?? "—"} hint="created → won" />
+      </div>
+      <div className="grid gap-5 xl:grid-cols-2">
+        <div>
+          <h3 className="mb-0.5 text-xs font-semibold">Open deals by stage</h3>
+          <p className="mb-2 text-[11px] text-muted-foreground">Value now, whatever the period.</p>
+          <BarList rows={stages} empty="No open deals." />
+        </div>
+        <div>
+          <h3 className="mb-0.5 text-xs font-semibold">Why deals were lost</h3>
+          <p className="mb-2 text-[11px] text-muted-foreground">Deals lost in this period, by value.</p>
+          <BarList rows={lost} empty="No deals lost in this period." />
+        </div>
+      </div>
     </section>
   );
 }

@@ -6,6 +6,7 @@ import type {
   CadenceStatus,
   CallOutcome,
   CrmStatus,
+  DealStage,
   Lead,
   LeadList,
   Task,
@@ -43,6 +44,19 @@ import {
   type EnrollmentAction,
   type LeadEnrollment,
 } from "@/lib/cadences";
+import { DEAL_STAGE_IDS } from "@/lib/deal-meta";
+import {
+  createDeal,
+  deleteDeal,
+  leadDeals,
+  listDeals,
+  moveDeal,
+  searchDealLeads,
+  updateDeal,
+  type DealInput,
+  type DealLead,
+  type DealRow,
+} from "@/lib/deals";
 import { isWeeklyHours, type WeeklyHours } from "@/lib/hours";
 import { refreshLeadHours, setManualHours } from "@/lib/lead-hours";
 import { monthUsage } from "@/lib/api-usage";
@@ -416,4 +430,47 @@ export async function updateLeadEnrollments(ids: string[], action: EnrollmentAct
 export async function getLeadEnrollments(leadId: string): Promise<LeadEnrollment[]> {
   assertId(leadId);
   return leadEnrollments(leadId);
+}
+
+// ── Deals ─────────────────────────────────────────────────────────
+
+export async function getDeals(): Promise<DealRow[]> {
+  return listDeals();
+}
+
+export async function getLeadDeals(leadId: string): Promise<DealRow[]> {
+  assertId(leadId);
+  return leadDeals(leadId);
+}
+
+export async function findDealLeads(q: string): Promise<DealLead[]> {
+  if (typeof q !== "string") throw new Error("Invalid search");
+  return searchDealLeads(q);
+}
+
+export async function addDeal(leadId: string, input: Partial<DealInput>): Promise<Result<DealRow>> {
+  assertId(leadId);
+  return result(() => createDeal(leadId, input), "Couldn't create the deal");
+}
+
+export async function saveDeal(id: string, input: DealInput): Promise<Result<DealRow>> {
+  assertId(id);
+  return result(() => updateDeal(id, input), "Couldn't save the deal");
+}
+
+export async function moveDealTo(
+  id: string,
+  stage: DealStage,
+  close: { reason?: string | null; note?: string | null } = {},
+): Promise<Result<DealRow>> {
+  assertId(id);
+  if (!DEAL_STAGE_IDS.includes(stage)) throw new Error("Invalid stage");
+  if (close.reason !== undefined && close.reason !== null && (typeof close.reason !== "string" || close.reason.length > 40))
+    throw new Error("Invalid reason");
+  return result(() => moveDeal(id, stage, { reason: close.reason, note: close.note }), "Couldn't move the deal");
+}
+
+export async function removeDeal(id: string): Promise<Result<void>> {
+  assertId(id);
+  return result(() => deleteDeal(id), "Couldn't delete the deal");
 }
