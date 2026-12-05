@@ -1,7 +1,7 @@
 /**
  * Seeds 25 realistic MOCK local businesses in Bucharest across 4 categories.
  * All names, addresses, phone numbers and URLs are fictional test data.
- * Idempotent: wipes leads, calls, tasks and cadences, then inserts.
+ * Only runs on an empty database (or with SEED_FORCE=1): it wipes leads, calls, tasks and cadences, then inserts.
  */
 import { PrismaClient, type CallOutcome, type CrmStatus, type WebsiteStatus } from "@prisma/client";
 import { computeOpportunityScore } from "../lib/scoring";
@@ -406,6 +406,17 @@ async function main() {
       createdAt: new Date(now - (LEADS.length - i) * DAY),
     };
   });
+
+  // never wipe a database someone is working in: only an empty one, or with SEED_FORCE=1
+  const existing = await prisma.lead.count();
+  if (existing > 0 && process.env.SEED_FORCE !== "1") {
+    console.log(
+      `Seed skipped: the database already has ${existing} lead(s), and seeding would delete them with their calls, tasks and deals.
+` +
+        "Run it with SEED_FORCE=1 to replace everything with demo data (export a backup on the Data page first).",
+    );
+    return;
+  }
 
   await prisma.cadence.deleteMany(); // steps + enrollments cascade
   await prisma.task.deleteMany();

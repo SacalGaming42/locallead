@@ -1,0 +1,71 @@
+name: CI
+
+# Fresh install on every OS a friend might use: setup, checks, build, and a smoke test of every page.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  install-and-run:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm run setup -- --demo (what a new user runs)
+        run: npm run setup -- --demo
+
+      - name: Chromium system libraries (Linux only; macOS and Windows have them)
+        if: runner.os == 'Linux'
+        run: npx playwright install-deps chromium
+
+      - name: Setup is safe to re-run and the seed won't wipe data
+        run: |
+          npm run setup -- --no-browser
+          npm run db:seed | tee seed.log
+          grep -q "Seed skipped" seed.log
+
+      - name: Headless Chromium launches (lead finder)
+        run: node -e "require('playwright').chromium.launch().then(b => b.close()).then(() => console.log('chromium ok'))"
+
+      - run: npm run typecheck
+      - run: npm run lint
+
+      - name: Checks
+        run: |
+          npm run check:helpers
+          npm run db:verify
+          npm run db:verify-ingest
+          npm run db:verify-activity
+          npm run db:verify-tasks
+          npm run db:verify-hours
+          npm run db:verify-cadences
+          npm run db:verify-funnel
+          npm run db:verify-deals
+
+      - run: npm run build
+
+      - name: Smoke test every page
+        run: |
+          npx next start -p 3000 > server.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://localhost:3000/ > /dev/null && break; sleep 1; done
+          for p in / /tasks /cadences /deals /calls /reports /data; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:3000$p")
+            echo "$p → $code"
+            if [ "$code" != "200" ]; then cat server.log; exit 1; fi
+          done
