@@ -1,38 +1,68 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import type { CrmStatus, Lead } from "@prisma/client";
-import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, MapPin, Phone, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import type { Activity, CallOutcome, CrmStatus, Lead } from "@prisma/client";
+import {
+  Ban,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  CircleCheck,
+  Copy,
+  ExternalLink,
+  MapPin,
+  Pause,
+  Phone,
+  PhoneOff,
+  Play,
+  Trash2,
+  TriangleAlert,
+  Undo2,
+  X,
+} from "lucide-react";
 import { toast } from "sonner";
+import { getLeadActivity } from "@/app/actions";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { DISPOSITIONS, areaLabel, timeAgo, type Disposition } from "@/lib/leads";
+import { CRM_LABELS, areaLabel, timeAgo } from "@/lib/leads";
+import {
+  OUTCOMES,
+  OUTCOME_BUTTON,
+  OUTCOME_BY_ID,
+  OUTCOME_PILL,
+  formatDateTime,
+  formatDuration,
+} from "@/lib/outcomes";
 import { formatPhone, toTelHref } from "@/lib/phone";
 import { buildScript, qualificationHeadline, scriptToText } from "@/lib/pitch";
 import { scoreReasons } from "@/lib/scoring";
 import { Kbd, RatingCell, ScorePill, WebsiteBadge } from "./badges";
+import type { CallTimer } from "./dashboard";
 import { StatusSelect } from "./status-select";
 
 type Props = {
   lead: Lead;
   position: { index: number; total: number } | null; // null when the lead is filtered out of the current view
   now: number;
+  timer: CallTimer;
+  onTimerToggle: () => void;
+  onCallStart: () => void;
+  callbackPresets: { label: string; at: Date }[] | null;
+  onPickCallback: (at: Date) => void;
+  onCancelCallback: () => void;
+  activityKey: number;
   onClose: () => void;
   onNext: () => void;
   onPrev: () => void;
-  onDisposition: (d: Disposition) => void;
+  onOutcome: (o: CallOutcome) => void;
   onStatusChange: (s: CrmStatus) => void;
   onSaveNotes: (notes: string) => Promise<boolean>;
-};
-
-const DISPOSITION_STYLE: Record<Disposition, string> = {
-  NO_ANSWER: "hover:border-amber-500/60 hover:bg-amber-50 dark:hover:bg-amber-500/10",
-  CALLBACK: "hover:border-blue-500/60 hover:bg-blue-50 dark:hover:bg-blue-500/10",
-  INTERESTED:
-    "border-emerald-600/40 text-emerald-700 hover:border-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-500/10",
-  NOT_INTERESTED: "hover:border-rose-500/60 hover:bg-rose-50 dark:hover:bg-rose-500/10",
+  onRemoveActivity: (activityId: string) => void;
+  onClearDnc: () => void;
+  onPhoneOk: () => void;
 };
 
 async function copy(text: string, what: string) {
@@ -108,16 +138,202 @@ function NotesBox({ notes, onSave }: { notes: string | null; onSave: (n: string)
   );
 }
 
+/** Call timer: starts when you hit Call (or T), the duration is saved with the next outcome. */
+function CallTimerBar({ timer, onToggle }: { timer: CallTimer; onToggle: () => void }) {
+  const running = timer.startedAt !== null;
+  // wall clock, refreshed by the interval (kept in state so render stays pure)
+  const [clock, setClock] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    const t = setInterval(() => setClock(Date.now()), 250);
+    return () => clearInterval(t);
+  }, [running]);
+
+  const elapsed = running ? Math.max(0, Math.floor((clock - timer.startedAt!) / 1000)) : (timer.stoppedSec ?? 0);
+  const label = running ? "On call" : timer.stoppedSec !== null ? "Paused · saved with the outcome" : "Call timer";
+
+  return (
+    <div
+      className={cn(
+        "mb-3 flex items-center justify-between rounded-md border border-border px-3 py-1.5",
+        running && "border-emerald-600/40 bg-emerald-50 dark:bg-emerald-500/10",
+      )}
+    >
+      <div className="flex items-center gap-2 text-xs">
+        <span className={cn("size-2 rounded-full bg-zinc-300 dark:bg-zinc-600", running && "animate-pulse bg-emerald-500")} />
+        <span className="font-mono text-sm tabular-nums" aria-live="off">
+          {formatDuration(elapsed)}
+        </span>
+        <span className="text-muted-foreground">{label}</span>
+      </div>
+      <Button variant="ghost" size="xs" onClick={onToggle} aria-label={running ? "Pause timer" : "Start timer"}>
+        {running ? <Pause /> : <Play />} {running ? "Pause" : "Start"} <Kbd>T</Kbd>
+      </Button>
+    </div>
+  );
+}
+
+function CallbackPicker({
+  presets,
+  onPick,
+  onCancel,
+}: {
+  presets: { label: string; at: Date }[];
+  onPick: (at: Date) => void;
+  onCancel: () => void;
+}) {
+  return (
+    <div className="rounded-md border border-blue-500/40 bg-blue-50/60 p-3 dark:bg-blue-500/10">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="flex items-center gap-1.5 text-xs font-medium">
+          <CalendarClock className="size-3.5 text-blue-600" /> Call back when?
+        </span>
+        <Button variant="ghost" size="xs" onClick={onCancel}>
+          Cancel <Kbd>Esc</Kbd>
+        </Button>
+      </div>
+      <div className="grid grid-cols-2 gap-2">
+        {presets.map((p, i) => (
+          <Button
+            key={p.label}
+            variant="outline"
+            size="lg"
+            onClick={() => onPick(p.at)}
+            className="h-9 justify-between bg-background"
+          >
+            {p.label}
+            <Kbd>{i + 1}</Kbd>
+          </Button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ActivityLine({ a }: { a: Activity }) {
+  if (a.type === "STATUS_CHANGE") {
+    return (
+      <span className="text-muted-foreground">
+        Status: {a.fromStatus ? CRM_LABELS[a.fromStatus] : "—"} → {a.toStatus ? CRM_LABELS[a.toStatus] : "—"}
+      </span>
+    );
+  }
+  const def = a.outcome ? OUTCOME_BY_ID[a.outcome] : null;
+  return (
+    <span className="flex flex-wrap items-center gap-1.5">
+      <span className={cn("rounded px-1.5 py-px text-[11px] font-medium", def ? OUTCOME_PILL[def.tone] : OUTCOME_PILL.neutral)}>
+        {def?.short ?? "Call"}
+      </span>
+      {a.durationSec !== null && <span className="font-mono text-muted-foreground tabular-nums">{formatDuration(a.durationSec)}</span>}
+      {a.callbackAt && (
+        <span className="text-muted-foreground">
+          · call back <span className="font-medium text-foreground">{formatDateTime(a.callbackAt)}</span>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Timeline of calls and status changes for one lead, newest first. */
+function ActivityTimeline({
+  leadId,
+  activityKey,
+  onRemove,
+}: {
+  leadId: string;
+  activityKey: number;
+  onRemove: (id: string) => void;
+}) {
+  const key = `${leadId}:${activityKey}`;
+  const [state, setState] = useState<{ key: string; items: Activity[] | null; error?: boolean }>({ key: "", items: null });
+
+  useEffect(() => {
+    let cancelled = false;
+    getLeadActivity(leadId)
+      .then((items) => !cancelled && setState({ key, items }))
+      .catch(() => !cancelled && setState({ key, items: [], error: true }));
+    return () => {
+      cancelled = true;
+    };
+  }, [leadId, key]);
+
+  // keep showing the previous list for this lead while a refresh loads
+  const items = state.key.startsWith(`${leadId}:`) ? state.items : null;
+
+  return (
+    <div>
+      <SectionTitle right={<span className="text-[11px] text-muted-foreground">{items ? `${items.length} ${items.length === 1 ? "entry" : "entries"}` : ""}</span>}>
+        Activity
+      </SectionTitle>
+      {items === null ? (
+        <div className="space-y-1.5">
+          {[0, 1].map((i) => (
+            <div key={i} className="h-7 animate-pulse rounded bg-muted" />
+          ))}
+        </div>
+      ) : state.error ? (
+        <p className="text-xs text-rose-600">Couldn&apos;t load activity.</p>
+      ) : items.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No calls logged yet. Outcomes you log appear here.</p>
+      ) : (
+        <ol className="divide-y divide-border rounded-md border border-border text-xs">
+          {items.map((a, i) => (
+            <li key={a.id} className="group flex items-center justify-between gap-2 px-2.5 py-1.5">
+              <div className="flex min-w-0 items-center gap-2">
+                <span
+                  className={cn(
+                    "size-1.5 shrink-0 rounded-full",
+                    a.type === "CALL" ? (a.connected ? "bg-emerald-500" : "bg-amber-500") : "bg-zinc-400",
+                  )}
+                  title={a.type === "CALL" ? (a.connected ? "Reached someone" : "Not reached") : "Status change"}
+                />
+                <ActivityLine a={a} />
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <span className="text-muted-foreground tabular-nums">{formatDateTime(a.createdAt)}</span>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      onClick={() => onRemove(a.id)}
+                      aria-label={i === 0 ? "Undo this entry" : "Remove this entry"}
+                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                    >
+                      {i === 0 ? <Undo2 /> : <Trash2 />}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>{i === 0 ? "Undo (restores the previous status)" : "Remove entry"}</TooltipContent>
+                </Tooltip>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
 export function CockpitDrawer({
   lead,
   position,
   now,
+  timer,
+  onTimerToggle,
+  onCallStart,
+  callbackPresets,
+  onPickCallback,
+  onCancelCallback,
+  activityKey,
   onClose,
   onNext,
   onPrev,
-  onDisposition,
+  onOutcome,
   onStatusChange,
   onSaveNotes,
+  onRemoveActivity,
+  onClearDnc,
+  onPhoneOk,
 }: Props) {
   const script = useMemo(() => buildScript(lead), [lead]);
   const reasons = useMemo(() => scoreReasons(lead), [lead]);
@@ -161,7 +377,7 @@ export function CockpitDrawer({
         <div className="flex items-center gap-2">
           <span className="hidden items-center gap-1 text-[11px] text-muted-foreground md:flex">
             <Kbd>J</Kbd>
-            <Kbd>K</Kbd> navigate · <Kbd>Esc</Kbd> close
+            <Kbd>K</Kbd> navigate · <Kbd>1</Kbd>–<Kbd>8</Kbd> log · <Kbd>Esc</Kbd> close
           </span>
           <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close cockpit">
             <X />
@@ -190,14 +406,31 @@ export function CockpitDrawer({
             <ScorePill score={lead.opportunityScore} className="h-6 min-w-11 text-xs" />
           </div>
 
+          {lead.doNotCall && (
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-md border border-rose-500/40 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Ban className="size-3.5" /> Do not call. This business asked not to be contacted.
+              </span>
+              <Button variant="ghost" size="xs" onClick={onClearDnc}>
+                Clear
+              </Button>
+            </div>
+          )}
+
           <div className="mt-3 flex flex-wrap items-center gap-2">
             {lead.phone ? (
               <>
-                <Button asChild size="lg" className="bg-blue-600 text-white hover:bg-blue-700">
-                  <a href={toTelHref(lead.phone)}>
-                    <Phone /> <span className="font-mono">{formatPhone(lead.phone)}</span>
-                  </a>
-                </Button>
+                {lead.doNotCall ? (
+                  <Button size="lg" disabled className="bg-zinc-400 text-white">
+                    <PhoneOff /> <span className="font-mono">{formatPhone(lead.phone)}</span>
+                  </Button>
+                ) : (
+                  <Button asChild size="lg" className="bg-blue-600 text-white hover:bg-blue-700">
+                    <a href={toTelHref(lead.phone)} onClick={onCallStart}>
+                      <Phone /> <span className="font-mono">{formatPhone(lead.phone)}</span>
+                    </a>
+                  </Button>
+                )}
                 <Button variant="outline" size="lg" onClick={() => copy(lead.phone, "Phone number")}>
                   <Copy /> Copy
                 </Button>
@@ -218,6 +451,25 @@ export function CockpitDrawer({
               </Button>
             )}
           </div>
+
+          {lead.phone && lead.phoneStatus !== "UNVERIFIED" && (
+            <div className="mt-2 flex items-center gap-2 text-[11px]">
+              {lead.phoneStatus === "VERIFIED" ? (
+                <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400" suppressHydrationWarning>
+                  <CircleCheck className="size-3" /> Number verified · reached someone {timeAgo(lead.phoneVerifiedAt, now)}
+                </span>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1 text-amber-700 dark:text-amber-400">
+                    <TriangleAlert className="size-3" /> Logged as a wrong number. Check the Maps listing for a new one.
+                  </span>
+                  <Button variant="ghost" size="xs" onClick={onPhoneOk}>
+                    Mark OK
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
         </header>
 
         {/* Qualification snapshot */}
@@ -285,20 +537,26 @@ export function CockpitDrawer({
           >
             Log call
           </SectionTitle>
-          <div className="grid grid-cols-2 gap-2">
-            {DISPOSITIONS.map((d) => (
-              <Button
-                key={d.id}
-                variant="outline"
-                size="lg"
-                onClick={() => onDisposition(d.id)}
-                className={cn("h-9 justify-between", DISPOSITION_STYLE[d.id])}
-              >
-                {d.label}
-                <Kbd>{d.key}</Kbd>
-              </Button>
-            ))}
-          </div>
+          <CallTimerBar timer={timer} onToggle={onTimerToggle} />
+
+          {callbackPresets ? (
+            <CallbackPicker presets={callbackPresets} onPick={onPickCallback} onCancel={onCancelCallback} />
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {OUTCOMES.map((o) => (
+                <Button
+                  key={o.id}
+                  variant="outline"
+                  size="lg"
+                  onClick={() => onOutcome(o.id)}
+                  className={cn("h-9 justify-between", OUTCOME_BUTTON[o.tone])}
+                >
+                  {o.label}
+                  <Kbd>{o.key}</Kbd>
+                </Button>
+              ))}
+            </div>
+          )}
 
           <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
             Status
@@ -307,6 +565,10 @@ export function CockpitDrawer({
 
           <div className="mt-4">
             <NotesBox key={lead.id} notes={lead.callNotes} onSave={onSaveNotes} />
+          </div>
+
+          <div className="mt-5">
+            <ActivityTimeline leadId={lead.id} activityKey={activityKey} onRemove={onRemoveActivity} />
           </div>
         </section>
       </div>

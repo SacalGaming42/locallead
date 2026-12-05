@@ -159,8 +159,19 @@ export function LeadsTable({
                   <ScorePill score={l.opportunityScore} />
                 </td>
                 <td className="px-2 font-mono text-xs" onClick={stop}>
-                  {l.phone ? (
-                    <a href={toTelHref(l.phone)} className="text-blue-600 hover:underline dark:text-blue-400">
+                  {l.phone && l.doNotCall ? (
+                    <span className="text-rose-600 line-through decoration-rose-400 dark:text-rose-400" title="Do not call">
+                      {formatPhone(l.phone)}
+                    </span>
+                  ) : l.phone ? (
+                    <a
+                      href={toTelHref(l.phone)}
+                      title={l.phoneStatus === "WRONG" ? "Logged as a wrong number" : l.phoneStatus === "VERIFIED" ? "Verified" : undefined}
+                      className={cn(
+                        "text-blue-600 hover:underline dark:text-blue-400",
+                        l.phoneStatus === "WRONG" && "text-amber-600 line-through decoration-amber-400 dark:text-amber-400",
+                      )}
+                    >
                       {formatPhone(l.phone)}
                     </a>
                   ) : (

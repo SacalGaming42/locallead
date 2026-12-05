@@ -10,11 +10,21 @@ function requestTimestamp() {
   return Date.now();
 }
 
-async function DashboardData() {
+type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>;
+
+async function DashboardData({ searchParams }: { searchParams: SearchParams }) {
   await connection(); // read the DB at request time, not at build time
+  const { lead } = await searchParams; // ?lead=<id> opens that lead's cockpit (links from the Calls log)
   const leads = await prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } });
   const now = requestTimestamp();
-  return <Dashboard initialLeads={leads} now={now} provider={activeProvider()} />;
+  return (
+    <Dashboard
+      initialLeads={leads}
+      now={now}
+      provider={activeProvider()}
+      initialActiveId={typeof lead === "string" ? lead : null}
+    />
+  );
 }
 
 function DashboardSkeleton() {
@@ -33,10 +43,10 @@ function DashboardSkeleton() {
   );
 }
 
-export default function Home() {
+export default function Home({ searchParams }: { searchParams: SearchParams }) {
   return (
     <Suspense fallback={<DashboardSkeleton />}>
-      <DashboardData />
+      <DashboardData searchParams={searchParams} />
     </Suspense>
   );
 }

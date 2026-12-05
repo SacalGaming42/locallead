@@ -1,13 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CrmStatus, Lead } from "@prisma/client";
+import type { CallOutcome, CrmStatus, Lead } from "@prisma/client";
 import { Download, ListPlus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { listLeads, logCallDisposition, queueLeads, saveCallNotes, updateLeadStatus } from "@/app/actions";
+import {
+  clearDoNotCall,
+  listLeads,
+  logCallOutcome,
+  markPhoneOk,
+  queueLeads,
+  removeLeadActivity,
+  saveCallNotes,
+  updateLeadStatus,
+} from "@/app/actions";
 import type { ScrapeSummary } from "@/lib/ingest";
 import type { ProviderId } from "@/lib/scraper";
 import { ScraperDialog } from "./scraper-dialog";
@@ -23,7 +32,8 @@ import {
   type SortKey,
   type SortState,
 } from "@/lib/filters";
-import { CRM_LABELS, DISPOSITIONS, STATUS_TABS, leadsToCsv, type Disposition, type StatusTab } from "@/lib/leads";
+import { CRM_LABELS, STATUS_TABS, leadsToCsv, type StatusTab } from "@/lib/leads";
+import { OUTCOMES, OUTCOME_BY_ID, callbackPresets } from "@/lib/outcomes";
 import { CockpitDrawer } from "./cockpit-drawer";
 import { FilterRail } from "./filter-rail";
 import { LeadsTable } from "./leads-table";
@@ -43,7 +53,20 @@ function downloadCsv(leads: Lead[]) {
   URL.revokeObjectURL(url);
 }
 
-export function Dashboard({ initialLeads, now, provider }: { initialLeads: Lead[]; now: number; provider: ProviderId }) {
+export type CallTimer = { startedAt: number | null; stoppedSec: number | null };
+const IDLE_TIMER: CallTimer = { startedAt: null, stoppedSec: null };
+
+export function Dashboard({
+  initialLeads,
+  now,
+  provider,
+  initialActiveId = null,
+}: {
+  initialLeads: Lead[];
+  now: number;
+  provider: ProviderId;
+  initialActiveId?: string | null;
+}) {
   const [leads, setLeads] = useState<Lead[]>(initialLeads);
   const [scraperOpen, setScraperOpen] = useState(false);
   const [recentIds, setRecentIds] = useState<Set<string>>(new Set());
@@ -51,7 +74,20 @@ export function Dashboard({ initialLeads, now, provider }: { initialLeads: Lead[
   const [tab, setTab] = useState<StatusTab>("all");
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeId, setActiveIdRaw] = useState<string | null>(
+    initialActiveId && initialLeads.some((l) => l.id === initialActiveId) ? initialActiveId : null,
+  );
+  const [timer, setTimer] = useState<CallTimer>(IDLE_TIMER);
+  const [pickerPresets, setPickerPresets] = useState<{ label: string; at: Date }[] | null>(null);
+  const [activityKey, setActivityKey] = useState(0);
+  const bumpActivity = useCallback(() => setActivityKey((k) => k + 1), []);
+
+  // switching leads ends any running call timer and closes the callback picker
+  const setActiveId = useCallback((id: string | null) => {
+    setActiveIdRaw(id);
+    setTimer(IDLE_TIMER);
+    setPickerPresets(null);
+  }, []);
   const lastIndex = useRef(0);
 
   // ── Derived data (all client-side, instant) ────────────────────
@@ -87,23 +123,82 @@ export function Dashboard({ initialLeads, now, provider }: { initialLeads: Lead[
   );
 
   const changeStatus = useCallback(
-    (id: string, status: CrmStatus) =>
-      mutate(id, { crmStatus: status }, () => updateLeadStatus(id, status), "Couldn't update status"),
-    [mutate],
+    async (id: string, status: CrmStatus) => {
+      const ok = await mutate(id, { crmStatus: status }, () => updateLeadStatus(id, status), "Couldn't update status");
+      if (ok) bumpActivity();
+      return ok;
+    },
+    [mutate, bumpActivity],
   );
 
-  const logDisposition = useCallback(
-    async (id: string, d: Disposition) => {
-      const def = DISPOSITIONS.find((x) => x.id === d)!;
-      const ok = await mutate(
-        id,
-        { crmStatus: def.status, lastContactedAt: new Date() },
-        () => logCallDisposition(id, d),
-        "Couldn't log call",
-      );
-      if (ok) toast.success(`Logged: ${def.label}`, { description: `Status → ${CRM_LABELS[def.status]}` });
+  const undo = useCallback(
+    async (activityId: string) => {
+      try {
+        const { lead, reverted } = await removeLeadActivity(activityId);
+        replaceLead(lead);
+        bumpActivity();
+        toast.success(reverted ? `Undone · status back to ${CRM_LABELS[lead.crmStatus]}` : "Entry removed");
+      } catch {
+        toast.error("Couldn't undo");
+      }
     },
-    [mutate],
+    [replaceLead, bumpActivity],
+  );
+
+  const logOutcome = useCallback(
+    async (id: string, outcome: CallOutcome, callbackAt?: Date) => {
+      const def = OUTCOME_BY_ID[outcome];
+      if (outcome === "CALLBACK" && !callbackAt) {
+        setPickerPresets(callbackPresets());
+        return;
+      }
+      const durationSec =
+        timer.startedAt !== null ? Math.round((Date.now() - timer.startedAt) / 1000) : timer.stoppedSec;
+      const before = leads.find((l) => l.id === id);
+      setLeads((prev) =>
+        prev.map((l) =>
+          l.id === id ? { ...l, crmStatus: def.status ?? l.crmStatus, lastContactedAt: new Date(), lastOutcome: outcome } : l,
+        ),
+      );
+      setPickerPresets(null);
+      try {
+        const { lead, activity } = await logCallOutcome(id, outcome, {
+          durationSec,
+          callbackAt: callbackAt ? callbackAt.toISOString() : null,
+        });
+        replaceLead(lead);
+        setTimer(IDLE_TIMER);
+        bumpActivity();
+        toast.success(`Logged: ${def.short}`, {
+          description: def.status ? `Status → ${CRM_LABELS[def.status]}` : "Phone marked as wrong",
+          action: { label: "Undo", onClick: () => undo(activity.id) },
+        });
+      } catch {
+        if (before) replaceLead(before);
+        toast.error("Couldn't log call");
+      }
+    },
+    [leads, timer, replaceLead, bumpActivity, undo],
+  );
+
+  const toggleTimer = useCallback(() => {
+    setTimer((t) =>
+      t.startedAt !== null
+        ? { startedAt: null, stoppedSec: Math.round((Date.now() - t.startedAt) / 1000) }
+        : { startedAt: Date.now() - (t.stoppedSec ?? 0) * 1000, stoppedSec: null },
+    );
+  }, []);
+
+  const flag = useCallback(
+    async (id: string, action: () => Promise<Lead>, msg: string) => {
+      try {
+        replaceLead(await action());
+        toast.success(msg);
+      } catch {
+        toast.error("Couldn't update lead");
+      }
+    },
+    [replaceLead],
   );
 
   const saveNotes = useCallback(
@@ -177,10 +272,10 @@ export function Dashboard({ initialLeads, now, provider }: { initialLeads: Lead[
       target = Math.max(0, Math.min(rows.length - 1, target));
       setActiveId(rows[target].id);
     },
-    [rows, activeIndex],
+    [rows, activeIndex, setActiveId],
   );
 
-  // ── Keyboard: J/K next/prev, 1–4 dispositions, Esc close ──────
+  // ── Keyboard: J/K next/prev, 1–8 outcomes, T timer, Esc close ──
   useEffect(() => {
     if (!activeId) return;
     function onKey(e: KeyboardEvent) {
@@ -192,35 +287,48 @@ export function Dashboard({ initialLeads, now, provider }: { initialLeads: Lead[
       if (e.key === "Escape") {
         e.preventDefault();
         if (isField) el?.blur(); // first Esc leaves the notes box (triggers auto-save)
+        else if (pickerPresets) setPickerPresets(null);
         else setActiveId(null);
         return;
       }
       if (isField) return;
 
       const key = e.key.toLowerCase();
+      if (pickerPresets) {
+        // callback picker open: digits pick a preset time
+        const preset = pickerPresets[Number(key) - 1];
+        if (preset && activeId) {
+          e.preventDefault();
+          logOutcome(activeId, "CALLBACK", preset.at);
+        }
+        return;
+      }
       if (key === "j") {
         e.preventDefault();
         goTo(1);
       } else if (key === "k") {
         e.preventDefault();
         goTo(-1);
+      } else if (key === "t") {
+        e.preventDefault();
+        toggleTimer();
       } else {
-        const d = DISPOSITIONS.find((x) => x.key === key);
-        if (d && activeId) {
+        const o = OUTCOMES.find((x) => x.key === key);
+        if (o && activeId) {
           e.preventDefault();
-          logDisposition(activeId, d.id);
+          logOutcome(activeId, o.id);
         }
       }
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [activeId, goTo, logDisposition]);
+  }, [activeId, goTo, logOutcome, toggleTimer, pickerPresets, setActiveId]);
 
   const isDefault = sameFilters(filters, DEFAULT_FILTERS);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <TopBar total={leads.length} onFindLeads={() => setScraperOpen(true)} />
+      <TopBar meta={`${leads.length} leads in database`} onFindLeads={() => setScraperOpen(true)} />
       <ScraperDialog open={scraperOpen} onOpenChange={setScraperOpen} provider={provider} onComplete={onScrapeComplete} />
 
       <div className="flex min-h-0 flex-1">
@@ -331,12 +439,22 @@ export function Dashboard({ initialLeads, now, provider }: { initialLeads: Lead[
           lead={activeLead}
           position={activeIndex >= 0 ? { index: activeIndex, total: rows.length } : null}
           now={now}
+          timer={timer}
+          onTimerToggle={toggleTimer}
+          onCallStart={() => setTimer((t) => (t.startedAt !== null ? t : { startedAt: Date.now(), stoppedSec: null }))}
+          callbackPresets={pickerPresets}
+          onPickCallback={(at) => logOutcome(activeLead.id, "CALLBACK", at)}
+          onCancelCallback={() => setPickerPresets(null)}
+          activityKey={activityKey}
           onClose={() => setActiveId(null)}
           onNext={() => goTo(1)}
           onPrev={() => goTo(-1)}
-          onDisposition={(d) => logDisposition(activeLead.id, d)}
-          onStatusChange={(s) => changeStatus(activeLead.id, s)}
+          onOutcome={(o) => logOutcome(activeLead.id, o)}
+          onStatusChange={(st) => changeStatus(activeLead.id, st)}
           onSaveNotes={(n) => saveNotes(activeLead.id, n)}
+          onRemoveActivity={undo}
+          onClearDnc={() => flag(activeLead.id, () => clearDoNotCall(activeLead.id), "Do-not-call cleared")}
+          onPhoneOk={() => flag(activeLead.id, () => markPhoneOk(activeLead.id), "Phone marked OK")}
         />
       )}
     </div>

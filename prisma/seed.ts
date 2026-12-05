@@ -3,7 +3,7 @@
  * All names, addresses, phone numbers and URLs are fictional test data.
  * Idempotent: wipes the Lead table, then inserts.
  */
-import { PrismaClient, type CrmStatus, type WebsiteStatus } from "@prisma/client";
+import { PrismaClient, type CallOutcome, type CrmStatus, type WebsiteStatus } from "@prisma/client";
 import { computeOpportunityScore } from "../lib/scoring";
 import { normalizePhone } from "../lib/phone";
 
@@ -367,9 +367,44 @@ async function main() {
     };
   });
 
+  await prisma.activity.deleteMany();
   const deleted = await prisma.lead.deleteMany();
   const created = await prisma.lead.createMany({ data });
-  console.log(`Seed complete: removed ${deleted.count}, inserted ${created.count} leads.`);
+
+  // one logged call per already-contacted lead, so the timeline and Calls log have data
+  const contacted = await prisma.lead.findMany({ where: { lastContactedAt: { not: null } } });
+  const OUTCOME_FOR: Partial<Record<CrmStatus, { outcome: CallOutcome; connected: boolean; durationSec: number }>> = {
+    CALLED_NO_ANSWER: { outcome: "NO_ANSWER", connected: false, durationSec: 25 },
+    QUEUED: { outcome: "CALLBACK", connected: true, durationSec: 70 },
+    INTERESTED: { outcome: "INTERESTED", connected: true, durationSec: 245 },
+    MEETING_BOOKED: { outcome: "MEETING_BOOKED", connected: true, durationSec: 390 },
+    NOT_INTERESTED: { outcome: "NOT_INTERESTED", connected: true, durationSec: 55 },
+  };
+  let calls = 0;
+  for (const l of contacted) {
+    const o = OUTCOME_FOR[l.crmStatus];
+    if (!o || !l.lastContactedAt) continue;
+    await prisma.activity.create({
+      data: {
+        leadId: l.id,
+        type: "CALL",
+        outcome: o.outcome,
+        connected: o.connected,
+        durationSec: o.durationSec,
+        toStatus: l.crmStatus,
+        createdAt: l.lastContactedAt,
+      },
+    });
+    await prisma.lead.update({
+      where: { id: l.id },
+      data: {
+        lastOutcome: o.outcome,
+        ...(o.connected ? { phoneStatus: "VERIFIED", phoneVerifiedAt: l.lastContactedAt } : {}),
+      },
+    });
+    calls++;
+  }
+  console.log(`Seed complete: removed ${deleted.count}, inserted ${created.count} leads and ${calls} logged calls.`);
 }
 
 main()

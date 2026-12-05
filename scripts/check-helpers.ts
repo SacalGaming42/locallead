@@ -29,6 +29,10 @@ const lead: Lead = {
   crmStatus: "NEW",
   callNotes: "line1\nline2",
   lastContactedAt: new Date("2026-11-01T10:00:00Z"),
+  lastOutcome: null,
+  phoneStatus: "UNVERIFIED",
+  phoneVerifiedAt: null,
+  doNotCall: false,
   createdAt: new Date(),
   updatedAt: new Date(),
 };

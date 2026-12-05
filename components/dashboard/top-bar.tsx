@@ -1,30 +1,59 @@
 "use client";
 
+import Link from "next/link";
 import { Moon, Radar, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 
-export function TopBar({ total, onFindLeads }: { total: number; onFindLeads: () => void }) {
+const NAV = [
+  { href: "/", label: "Prospects", id: "prospects" },
+  { href: "/calls", label: "Calls", id: "calls" },
+] as const;
+
+export function TopBar({
+  active = "prospects",
+  meta,
+  onFindLeads,
+}: {
+  active?: (typeof NAV)[number]["id"];
+  meta?: string;
+  onFindLeads?: () => void;
+}) {
   const { resolvedTheme, setTheme } = useTheme();
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-background px-3">
       <div className="flex items-center gap-2">
         <span className="grid size-6 place-items-center rounded-md bg-zinc-900 text-[11px] font-bold text-white dark:bg-white dark:text-zinc-900">
-          LA
+          LL
         </span>
         <span className="text-sm font-semibold tracking-tight">LocalLead</span>
       </div>
       <span className="h-4 w-px bg-border" aria-hidden />
       <nav className="flex items-center gap-1 text-[13px]">
-        <span className="rounded-md bg-muted px-2 py-1 font-medium">Prospects</span>
+        {NAV.map((n) => (
+          <Link
+            key={n.id}
+            href={n.href}
+            aria-current={active === n.id ? "page" : undefined}
+            className={cn(
+              "rounded-md px-2 py-1 text-muted-foreground transition-colors hover:text-foreground",
+              active === n.id && "bg-muted font-medium text-foreground",
+            )}
+          >
+            {n.label}
+          </Link>
+        ))}
       </nav>
-      <span className="text-xs text-muted-foreground tabular-nums">{total} leads in database</span>
+      {meta && <span className="text-xs text-muted-foreground tabular-nums">{meta}</span>}
 
       <div className="ml-auto flex items-center gap-1.5">
-        <Button size="lg" onClick={onFindLeads} className="bg-blue-600 text-white hover:bg-blue-700">
-          <Radar /> Find new leads
-        </Button>
+        {onFindLeads && (
+          <Button size="lg" onClick={onFindLeads} className="bg-blue-600 text-white hover:bg-blue-700">
+            <Radar /> Find new leads
+          </Button>
+        )}
         <Button
           variant="ghost"
           size="icon"

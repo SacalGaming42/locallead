@@ -1,8 +1,10 @@
 "use server";
 
-import type { CrmStatus, Lead } from "@prisma/client";
+import type { Activity, CallOutcome, CrmStatus, Lead } from "@prisma/client";
 import { prisma } from "@/lib/db";
-import { CONTACTED_STATUSES, CRM_STATUSES, DISPOSITIONS, type Disposition } from "@/lib/leads";
+import { changeStatus, leadActivity, logCall, removeActivity, setLeadFlags } from "@/lib/activity";
+import { CRM_STATUSES } from "@/lib/leads";
+import { MAX_CALL_SECONDS, OUTCOME_IDS } from "@/lib/outcomes";
 
 // Local-first single-user MVP: no auth layer yet. Inputs are still validated because
 // Server Actions are reachable by direct POST.
@@ -21,37 +23,56 @@ function assertStatus(s: unknown): asserts s is CrmStatus {
 export async function updateLeadStatus(id: string, status: CrmStatus): Promise<Lead> {
   assertId(id);
   assertStatus(status);
-  return prisma.lead.update({
-    where: { id },
-    data: {
-      crmStatus: status,
-      ...(CONTACTED_STATUSES.includes(status) ? { lastContactedAt: new Date() } : {}),
-    },
-  });
+  return changeStatus(id, status);
 }
 
-/** Call Logger: sets the CRM status, stamps lastContactedAt and appends a timestamped line to the notes. */
-export async function logCallDisposition(id: string, disposition: Disposition): Promise<Lead> {
+/** Call Logger: one CALL activity, CRM status from the outcome, phone/DNC flags updated. */
+export async function logCallOutcome(
+  id: string,
+  outcome: CallOutcome,
+  opts: { durationSec?: number | null; callbackAt?: string | null } = {},
+): Promise<{ lead: Lead; activity: Activity }> {
   assertId(id);
-  const d = DISPOSITIONS.find((x) => x.id === disposition);
-  if (!d) throw new Error("Invalid disposition");
+  if (!OUTCOME_IDS.includes(outcome)) throw new Error("Invalid outcome");
 
-  const now = new Date();
-  const lead = await prisma.lead.findUniqueOrThrow({ where: { id }, select: { callNotes: true } });
-  const stamp = now.toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    timeZone: "Europe/Bucharest",
-  });
-  const line = `— ${stamp} · ${d.label}`;
-  const callNotes = lead.callNotes?.trim() ? `${lead.callNotes.trimEnd()}\n${line}` : line;
+  let durationSec: number | null = null;
+  if (opts.durationSec !== undefined && opts.durationSec !== null) {
+    if (!Number.isInteger(opts.durationSec) || opts.durationSec < 0 || opts.durationSec > MAX_CALL_SECONDS)
+      throw new Error("Invalid duration");
+    durationSec = opts.durationSec;
+  }
 
-  return prisma.lead.update({
-    where: { id },
-    data: { crmStatus: d.status, lastContactedAt: now, callNotes: callNotes.slice(-MAX_NOTES) },
-  });
+  let callbackAt: Date | null = null;
+  if (opts.callbackAt) {
+    const d = new Date(opts.callbackAt);
+    const now = Date.now();
+    if (Number.isNaN(d.getTime()) || d.getTime() < now - 5 * 60_000 || d.getTime() > now + 366 * 86_400_000)
+      throw new Error("Invalid callback time");
+    callbackAt = d;
+  }
+
+  return logCall({ leadId: id, outcome, durationSec, callbackAt });
+}
+
+/** Undo / remove a timeline entry. Reverts the status only when it is the lead's latest activity. */
+export async function removeLeadActivity(activityId: string): Promise<{ lead: Lead; reverted: boolean }> {
+  assertId(activityId);
+  return removeActivity(activityId);
+}
+
+export async function getLeadActivity(id: string): Promise<Activity[]> {
+  assertId(id);
+  return leadActivity(id);
+}
+
+export async function clearDoNotCall(id: string): Promise<Lead> {
+  assertId(id);
+  return setLeadFlags(id, { doNotCall: false });
+}
+
+export async function markPhoneOk(id: string): Promise<Lead> {
+  assertId(id);
+  return setLeadFlags(id, { phoneOk: true });
 }
 
 export async function saveCallNotes(id: string, notes: string): Promise<Lead> {
