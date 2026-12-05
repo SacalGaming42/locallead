@@ -164,6 +164,27 @@ async function classifierUnitTests() {
     { "https://gone.ro/": { status: 404 }, "http://gone.ro/": { status: 404 } },
     "BROKEN",
   );
+  await expectStatus(
+    "deep link 404 but homepage works → ACTIVE (homepage URL)",
+    "https://hotel.ro/bar-cafe/cafe/",
+    { "https://hotel.ro/bar-cafe/cafe/": { status: 404 }, "http://hotel.ro/bar-cafe/cafe/": { status: 404 }, "HEAD https://hotel.ro/": {} },
+    "ACTIVE",
+    (r) => [r.websiteUrl === "https://hotel.ro/", "websiteUrl should be the homepage"],
+  );
+  await expectStatus(
+    "deep link 404 and homepage 404 → BROKEN (listed URL kept)",
+    "https://gone.ro/page",
+    { "https://gone.ro/page": { status: 404 }, "http://gone.ro/page": { status: 404 }, "https://gone.ro/": { status: 404 }, "http://gone.ro/": { status: 404 } },
+    "BROKEN",
+    (r) => [r.websiteUrl === "https://gone.ro/page", "websiteUrl should stay the listed link"],
+  );
+  await expectStatus(
+    "deep link network error → BROKEN without trying the homepage",
+    "https://down.ro/page",
+    {},
+    "BROKEN",
+    (_, c) => [!c.some((x) => x.endsWith("https://down.ro/")), "homepage should not be probed"],
+  );
   await expectStatus("500 → BROKEN", "https://err.ro", { "https://err.ro/": { status: 500 }, "http://err.ro/": { status: 500 } }, "BROKEN");
   await expectStatus("DNS/network error → BROKEN", "https://nxdomain-xyz.ro", {}, "BROKEN");
   await expectStatus(
@@ -179,7 +200,7 @@ async function classifierUnitTests() {
 async function classifierIntegrationTests() {
   console.log("\n— classifyWebsite (local HTTP server, real fetch) —");
   const server = http.createServer((req, res) => {
-    if (req.url === "/ok") return res.writeHead(200, { "content-type": "text/html" }).end("<h1>ok</h1>");
+    if (req.url === "/ok" || req.url === "/") return res.writeHead(200, { "content-type": "text/html" }).end("<h1>ok</h1>");
     if (req.url === "/no-head")
       return req.method === "HEAD" ? res.writeHead(405).end() : res.writeHead(200).end("ok");
     if (req.url === "/moved") return res.writeHead(301, { location: "/ok" }).end();
@@ -203,7 +224,7 @@ async function classifierIntegrationTests() {
     r = await run("/moved");
     check("301 is followed", r.websiteStatus === "HTTP_NO_SSL" && r.websiteUrl === `${base}/ok`, `${r.websiteStatus} ${r.websiteUrl}`);
     r = await run("/missing");
-    check("404 → BROKEN", r.websiteStatus === "BROKEN", r.websiteStatus);
+    check("404 page on a live site → homepage judged (HTTP_NO_SSL)", r.websiteStatus === "HTTP_NO_SSL" && r.websiteUrl === `${base}/`, `${r.websiteStatus} ${r.websiteUrl}`);
     r = await run("/slow");
     check("slow response past timeout → BROKEN", r.websiteStatus === "BROKEN", r.websiteStatus);
     r = await classifyWebsite("http://127.0.0.1:1/", { timeoutMs: 600 });
