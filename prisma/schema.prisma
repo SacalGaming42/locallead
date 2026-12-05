@@ -15,6 +15,29 @@ enum WebsiteStatus {
   ACTIVE
 }
 
+enum PhoneStatus {
+  UNVERIFIED
+  VERIFIED
+  WRONG
+}
+
+enum ActivityType {
+  CALL
+  STATUS_CHANGE
+}
+
+/// What happened on a call. Mapped to a CrmStatus by lib/activity.ts.
+enum CallOutcome {
+  NO_ANSWER
+  VOICEMAIL
+  CALLBACK
+  INTERESTED
+  MEETING_BOOKED
+  NOT_INTERESTED
+  WRONG_NUMBER
+  DO_NOT_CALL
+}
+
 enum CrmStatus {
   NEW
   QUEUED
@@ -43,6 +66,13 @@ model Lead {
   crmStatus        CrmStatus     @default(NEW)
   callNotes        String?
   lastContactedAt  DateTime?
+  lastOutcome      CallOutcome?
+  /// VERIFIED once a call reaches a person; WRONG after a wrong-number outcome
+  phoneStatus      PhoneStatus   @default(UNVERIFIED)
+  phoneVerifiedAt  DateTime?
+  /// Set by the DO_NOT_CALL outcome. Blocks calling from the cockpit.
+  doNotCall        Boolean       @default(false)
+  activities       Activity[]
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -50,4 +80,24 @@ model Lead {
   @@index([websiteStatus])
   @@index([crmStatus])
   @@index([phone])
+}
+
+/// One row per logged call or status change. The lead's timeline and the Calls log read from here.
+model Activity {
+  id          String        @id @default(uuid())
+  leadId      String
+  lead        Lead          @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  type        ActivityType
+  outcome     CallOutcome?
+  /// true when the call reached a person (connect)
+  connected   Boolean       @default(false)
+  durationSec Int?
+  /// for CALLBACK outcomes: when to call back (Phase 6 turns this into a task)
+  callbackAt  DateTime?
+  fromStatus  CrmStatus?
+  toStatus    CrmStatus?
+  createdAt   DateTime      @default(now())
+
+  @@index([leadId, createdAt])
+  @@index([type, createdAt])
 }

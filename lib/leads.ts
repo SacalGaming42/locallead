@@ -46,15 +46,6 @@ export const STATUS_TABS: { id: StatusTab; label: string; statuses: CrmStatus[] 
   { id: "followup", label: "Follow-up", statuses: ["CALLED_NO_ANSWER"] },
 ];
 
-export type Disposition = "NO_ANSWER" | "CALLBACK" | "INTERESTED" | "NOT_INTERESTED";
-
-export const DISPOSITIONS: { id: Disposition; label: string; status: CrmStatus; key: string }[] = [
-  { id: "NO_ANSWER", label: "No Answer", status: "CALLED_NO_ANSWER", key: "1" },
-  { id: "CALLBACK", label: "Callback Later", status: "QUEUED", key: "2" },
-  { id: "INTERESTED", label: "Interested – Send Demo", status: "INTERESTED", key: "3" },
-  { id: "NOT_INTERESTED", label: "Not Interested", status: "NOT_INTERESTED", key: "4" },
-];
-
 export function socialPlatform(url: string | null): "Facebook" | "Instagram" | null {
   if (!url) return null;
   if (/instagram\.com/i.test(url)) return "Instagram";
@@ -119,6 +110,9 @@ const CSV_COLUMNS: (keyof Lead)[] = [
   "opportunityScore",
   "crmStatus",
   "lastContactedAt",
+  "lastOutcome",
+  "phoneStatus",
+  "doNotCall",
   "callNotes",
   "googleMapsUrl",
 ];
