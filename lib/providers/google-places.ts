@@ -3,6 +3,7 @@
  * https://developers.google.com/maps/documentation/places/web-service/text-search
  * Note: requesting phone/website fields bills at the Enterprise SKU.
  */
+import { hoursFromPlacesPeriods, type PlacesPeriod } from "../hours";
 import { placeIdUrl } from "../maps-url";
 import type { DiscoverOptions, RawBusiness } from "../scraper";
 
@@ -18,6 +19,7 @@ const FIELD_MASK = [
   "places.userRatingCount",
   "places.primaryTypeDisplayName",
   "places.businessStatus",
+  "places.regularOpeningHours",
   "nextPageToken",
 ].join(",");
 
@@ -32,6 +34,7 @@ type Place = {
   userRatingCount?: number;
   primaryTypeDisplayName?: { text: string };
   businessStatus?: string;
+  regularOpeningHours?: { periods?: PlacesPeriod[] };
 };
 
 export async function searchPlaces(opts: DiscoverOptions, apiKey: string): Promise<RawBusiness[]> {
@@ -74,6 +77,7 @@ export async function searchPlaces(opts: DiscoverOptions, apiKey: string): Promi
         reviewCount: p.userRatingCount ?? 0,
         googleMapsUrl: placeIdUrl(p.id),
         googleCategory: p.primaryTypeDisplayName?.text ?? null,
+        openingHours: hoursFromPlacesPeriods(p.regularOpeningHours?.periods),
       });
       if (out.length >= opts.maxResults) break;
     }

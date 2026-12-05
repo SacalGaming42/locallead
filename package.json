@@ -17,7 +17,9 @@
     "scrape": "tsx scripts/scrape.ts",
     "db:verify-ingest": "tsx scripts/verify-ingest.ts",
     "db:verify-activity": "tsx scripts/verify-activity.ts",
-    "db:verify-tasks": "tsx scripts/verify-tasks.ts"
+    "db:verify-tasks": "tsx scripts/verify-tasks.ts",
+    "db:verify-hours": "tsx scripts/verify-hours.ts",
+    "hours:fetch": "tsx scripts/fetch-hours.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

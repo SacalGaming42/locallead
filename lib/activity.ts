@@ -6,6 +6,7 @@
 import type { Activity, CallOutcome, CrmStatus, Lead, Prisma, Task } from "@prisma/client";
 import { prisma } from "./db";
 import { CONTACTED_STATUSES } from "./leads";
+import { snapCallTime } from "./hours";
 import { OUTCOME_BY_ID } from "./outcomes";
 import { reopenTasksSettledBy, settleTasksForCall } from "./tasks";
 
@@ -49,7 +50,8 @@ export async function logCall(input: LogCallInput): Promise<LogCallResult> {
         outcome: def.id,
         connected: def.connected,
         durationSec: input.durationSec ?? null,
-        callbackAt: def.id === "CALLBACK" ? (input.callbackAt ?? null) : null,
+        // callbacks land inside the lead's opening hours when they're known
+        callbackAt: def.id === "CALLBACK" && input.callbackAt ? snapCallTime(lead.openingHours, input.callbackAt) : null,
         fromStatus: lead.crmStatus,
         toStatus,
         createdAt: now,

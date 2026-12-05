@@ -33,6 +33,9 @@ const lead: Lead = {
   phoneStatus: "UNVERIFIED",
   phoneVerifiedAt: null,
   doNotCall: false,
+  openingHours: null,
+  hoursSource: null,
+  hoursUpdatedAt: null,
   createdAt: new Date(),
   updatedAt: new Date(),
 };

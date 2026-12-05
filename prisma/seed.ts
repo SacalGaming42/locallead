@@ -6,6 +6,7 @@
 import { PrismaClient, type CallOutcome, type CrmStatus, type WebsiteStatus } from "@prisma/client";
 import { computeOpportunityScore } from "../lib/scoring";
 import { normalizePhone } from "../lib/phone";
+import { serializeHours, type Range, type WeeklyHours } from "../lib/hours";
 
 const prisma = new PrismaClient();
 
@@ -325,6 +326,39 @@ const LEADS: SeedLead[] = [
   },
 ];
 
+// ── mock opening hours (index 0 = Sunday), minutes since midnight ──
+const h = (from: string, to: string): Range => {
+  const m = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+  return [m(from), m(to)];
+};
+const week = (weekdays: Range[], sat: Range[], sun: Range[], mon = weekdays): WeeklyHours => [
+  sun,
+  mon,
+  weekdays,
+  weekdays,
+  weekdays,
+  weekdays,
+  sat,
+];
+const HOURS_BY_CATEGORY: Record<SeedLead["category"], WeeklyHours[]> = {
+  Plumber: [week([h("08:00", "18:00")], [h("09:00", "14:00")], [])],
+  "Dental Clinic": [
+    week([h("09:00", "20:00")], [h("09:00", "14:00")], []),
+    week([h("09:00", "13:00"), h("14:00", "19:00")], [], []),
+  ],
+  "Auto Repair": [week([h("08:00", "17:00")], [h("08:00", "13:00")], [])],
+  Salon: [week([h("10:00", "20:00")], [h("10:00", "20:00")], [h("10:00", "16:00")], [])],
+};
+const ALL_DAY: WeeklyHours = Array.from({ length: 7 }, () => [h("00:00", "24:00")]);
+
+/** Most seed leads have hours; every 5th is unknown (like listings that don't show any). */
+function seedHours(l: SeedLead, i: number): string | null {
+  if (/non-stop/i.test(l.businessName)) return serializeHours(ALL_DAY);
+  if (i % 5 === 4) return null;
+  const options = HOURS_BY_CATEGORY[l.category];
+  return serializeHours(options[i % options.length]);
+}
+
 function slugify(s: string): string {
   return s
     .normalize("NFD")
@@ -361,6 +395,9 @@ async function main() {
       }),
       crmStatus: l.crmStatus ?? "NEW",
       callNotes: l.callNotes ?? null,
+      ...(seedHours(l, i)
+        ? { openingHours: seedHours(l, i), hoursSource: "GOOGLE" as const, hoursUpdatedAt: new Date(now - (LEADS.length - i) * DAY) }
+        : {}),
       lastContactedAt: l.contactedDaysAgo !== undefined ? new Date(now - l.contactedDaysAgo * DAY) : null,
       // stagger ingest dates over the last ~25 days so "newest" sorting is meaningful
       createdAt: new Date(now - (LEADS.length - i) * DAY),

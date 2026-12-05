@@ -31,7 +31,7 @@ Step type: action item / custom task,sequences,must,yes,no,"E.g. ""drive by"" or
 Wait in minutes / hours / days,sequences,must,yes,no,wait_time + wait_mode
 Step note / call script per step,sequences,must,yes,no,Clone: attach a call script template to call steps
 Activate / pause / archive sequence,sequences,must,yes,no,
-Sequence schedule windows (per weekday ranges + timezone),sequences,must,yes,no,"Reuse as ""call hours"" matching local business opening hours"
+Sequence schedule windows (per weekday ranges + timezone),sequences,must,yes,partial,"Phase 7: per-lead weekly ranges (Europe/Bucharest) from opening hours; no user-level schedule yet"
 Finish on positive call outcome / meeting booked,sequences,must,no,no,Apollo docs centre on email; clone should auto-finish on Interested / Meeting booked dispositions
 Enrolment safety checks (already in another sequence / no phone / duplicates),sequences,must,yes,no,Apollo checks email; clone checks phone present and not DNC
 Sequence contact statuses (active/paused/finished/bounced/not sent),sequences,must,yes,no,"Bounced -> ""wrong number"" for us"
@@ -199,8 +199,8 @@ Opportunity score from reviews + website gap,qualification,must,no,yes,
 Pitch script generated from the lead's actual website gap,cockpit,must,no,yes,
 Phone-first cadence: call/action steps feed one task queue,sequences,must,no,no,fixes.md #1
 Callback later creates a dated call task,tasks,must,no,yes,fixes.md #1 | Phase 6
-Open-now filter from Google opening hours,dialer,must,no,no,fixes.md #2
-Callbacks and cadence steps only inside opening hours,tasks,should,no,no,fixes.md #2
+Open-now filter from Google opening hours,dialer,must,no,yes,"Phase 7: hours from Maps panel / Places regularOpeningHours; Open now / Closed now / Unknown facet; table dot, cockpit badge + editor; npm run hours:fetch backfill"
+Callbacks and cadence steps only inside opening hours,tasks,should,no,partial,"Phase 7: callbacks, queued, added and rescheduled call tasks snap to the next opening (15 min closing buffer, DST-safe); focus queue puts open-now leads first. Cadence steps: Phase 8"
 Wrong-number disposition flags phone + last-verified date + re-check listing,data quality,must,no,partial,fixes.md #3 | Phase 5
 Estimated Google cost preview before Places API scrape (no credits),discovery,should,no,no,fixes.md #4
 Keyboard for every cockpit action,UX,should,no,partial,fixes.md #5; J/K + disposition keys exist

@@ -10,6 +10,7 @@
  * and fall back to class names.
  */
 import type { Browser, Page } from "playwright";
+import { parseHoursRows, parseHoursSummary, type WeeklyHours } from "../hours";
 import { canonicalMapsUrl } from "../maps-url";
 import { USER_AGENT } from "../website-checker";
 import { ScrapeBlockedError, type DiscoverOptions, type RawBusiness } from "../scraper";
@@ -108,6 +109,10 @@ type PanelData = {
   phone: string | null;
   website: string | null;
   category: string | null;
+  /** rows of the weekly hours table: day cell + hours cell (aria-label preferred) */
+  hoursRows: { day: string; hours: string }[];
+  /** aria-labels that look like a weekly hours summary ("luni, 09:00–18:00; marți, …") */
+  hoursLabels: string[];
 };
 
 /**
@@ -140,8 +145,24 @@ const READ_PANEL_JS = String.raw`(() => {
   var site = panel.querySelector('a[data-item-id="authority"]');
   var category = text(panel.querySelector('button[jsaction*="category"]')) || text(panel.querySelector("button.DkEaL"));
 
+  var hoursRows = [];
+  panel.querySelectorAll("table tr").forEach(function (tr) {
+    var cells = tr.querySelectorAll("td, th");
+    if (cells.length < 2) return;
+    var day = text(cells[0]);
+    var hoursCell = cells[1];
+    var hours = hoursCell.getAttribute("aria-label") || text(hoursCell);
+    if (day && hours) hoursRows.push({ day: day, hours: hours });
+  });
+  var hoursLabels = [];
+  panel.querySelectorAll("[aria-label]").forEach(function (el) {
+    var l = el.getAttribute("aria-label") || "";
+    if (l.split(";").length >= 6 && hoursLabels.length < 3) hoursLabels.push(l);
+  });
+
   return { name: text(h1) || "", ratingText: ratingText, reviewsText: reviewsText, address: address,
-           phone: phone, website: site ? site.href : null, category: category };
+           phone: phone, website: site ? site.href : null, category: category,
+           hoursRows: hoursRows, hoursLabels: hoursLabels };
 })()`;
 
 async function readPanel(page: Page): Promise<PanelData | null> {
@@ -180,6 +201,17 @@ function parseReviewCount(s: string | null): number {
   return digits ? parseInt(digits, 10) : 0;
 }
 
+/** Weekly hours from the panel: the hours table first, then an aria-label summary. Null when not listed. */
+export function panelHours(data: Pick<PanelData, "hoursRows" | "hoursLabels">): WeeklyHours | null {
+  const fromRows = data.hoursRows?.length ? parseHoursRows(data.hoursRows) : null;
+  if (fromRows) return fromRows;
+  for (const l of data.hoursLabels ?? []) {
+    const h = parseHoursSummary(l);
+    if (h) return h;
+  }
+  return null;
+}
+
 function toRaw(data: PanelData, url: string, fallbackName: string): RawBusiness | null {
   const googleMapsUrl = canonicalMapsUrl(url);
   const businessName = data.name || fallbackName;
@@ -194,6 +226,7 @@ function toRaw(data: PanelData, url: string, fallbackName: string): RawBusiness 
     reviewCount: rating === null ? 0 : parseReviewCount(data.reviewsText),
     googleMapsUrl,
     googleCategory: data.category,
+    openingHours: panelHours(data),
   };
 }
 
@@ -325,6 +358,67 @@ export async function scrapeGoogleMaps(opts: DiscoverOptions): Promise<RawBusine
     }
     opts.onProgress?.({ phase: "extracting", done: links.length, total: links.length, message: `Read ${results.length} listings` });
     return results;
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+    await browser?.close().catch(() => {});
+  }
+}
+
+/**
+ * Re-reads opening hours for known listings (one browser, one listing at a time, human-ish pace).
+ * Returns hours per URL; null when the listing shows none or couldn't be opened. Stops on a CAPTCHA.
+ */
+export async function readListingsHours(
+  urls: string[],
+  opts: { signal?: AbortSignal; onEach?: (url: string, hours: WeeklyHours | null, i: number) => void | Promise<void> } = {},
+): Promise<Map<string, WeeklyHours | null>> {
+  const { chromium } = await import("playwright");
+  const out = new Map<string, WeeklyHours | null>();
+  let browser: Browser | null = null;
+  const onAbort = () => browser?.close().catch(() => {});
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+  try {
+    browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({
+      locale: "ro-RO",
+      timezoneId: "Europe/Bucharest",
+      userAgent: USER_AGENT,
+      viewport: { width: 1366, height: 900 },
+      extraHTTPHeaders: { "Accept-Language": "ro-RO,ro;q=0.9,en;q=0.8" },
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(NAV_TIMEOUT);
+    for (let i = 0; i < urls.length; i++) {
+      throwIfAborted(opts.signal);
+      const url = urls[i];
+      let hours: WeeklyHours | null = null;
+      try {
+        const target = new URL(url);
+        target.searchParams.set("hl", "ro");
+        await page.goto(target.toString(), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
+        await handleConsent(page);
+        await assertNotBlocked(page);
+        await page.locator("h1.DUwDvf").first().waitFor({ timeout: DETAIL_TIMEOUT });
+        // let the contact rows (incl. hours) render
+        let last = "";
+        let stable = 0;
+        const settleBy = Date.now() + 4_000;
+        while (Date.now() < settleBy && stable < 2) {
+          await sleep(350);
+          const sig = (await page.evaluate(PANEL_SIGNATURE_JS).catch(() => "")) as string;
+          stable = sig && sig === last ? stable + 1 : 0;
+          last = sig;
+        }
+        const data = await readPanel(page);
+        hours = data ? panelHours(data) : null;
+      } catch (e) {
+        if (e instanceof ScrapeBlockedError) throw e;
+      }
+      out.set(url, hours);
+      await opts.onEach?.(url, hours, i);
+      if (i < urls.length - 1) await jitter(800, 1_600);
+    }
+    return out;
   } finally {
     opts.signal?.removeEventListener("abort", onAbort);
     await browser?.close().catch(() => {});

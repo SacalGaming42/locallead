@@ -1,15 +1,17 @@
 /**
  * Task queue: call tasks (callbacks, queued leads) and manual action items. Server-only.
  * Calls logged through lib/activity.ts complete or skip tasks via settleTasksForCall().
+ * Call tasks are snapped into the lead's opening hours when they are known (lib/hours.ts).
  */
 import type { Lead, Prisma, Task, TaskPriority, TaskStatus, TaskType } from "@prisma/client";
 import { prisma } from "./db";
+import { openState, parseStoredHours, snapCallTime } from "./hours";
 import { compareTasks, endOfDay } from "./task-meta";
 
 export type TaskRow = Task & {
   lead: Pick<
     Lead,
-    "id" | "businessName" | "category" | "city" | "neighborhood" | "phone" | "opportunityScore" | "doNotCall" | "crmStatus" | "websiteStatus"
+    "id" | "businessName" | "category" | "city" | "neighborhood" | "phone" | "opportunityScore" | "doNotCall" | "crmStatus" | "websiteStatus" | "openingHours"
   >;
 };
 
@@ -24,6 +26,7 @@ const LEAD_SELECT = {
   doNotCall: true,
   crmStatus: true,
   websiteStatus: true,
+  openingHours: true,
 } as const;
 
 type Tx = Prisma.TransactionClient;
@@ -45,7 +48,7 @@ export async function createTask(input: NewTask): Promise<Task> {
     data: {
       leadId: lead.id,
       type: input.type,
-      dueAt: input.dueAt,
+      dueAt: input.type === "CALL" ? snapCallTime(lead.openingHours, input.dueAt) : input.dueAt,
       priority: input.priority ?? "MEDIUM",
       note: input.note?.trim() || null,
     },
@@ -106,13 +109,27 @@ export async function setTasksStatus(ids: string[], status: TaskStatus): Promise
   return r.count;
 }
 
-/** Move tasks to a new due time; finished tasks are reopened. */
+/** Move tasks to a new due time; finished tasks are reopened. Call tasks land inside their lead's opening hours. */
 export async function rescheduleTasks(ids: string[], dueAt: Date): Promise<number> {
-  const r = await prisma.task.updateMany({
+  const tasks = await prisma.task.findMany({
     where: { id: { in: ids } },
-    data: { dueAt, status: "SCHEDULED", completedAt: null, completedByActivityId: null },
+    select: { id: true, type: true, lead: { select: { openingHours: true } } },
   });
-  return r.count;
+  // group by effective due time so most reschedules stay a single updateMany
+  const byDue = new Map<number, string[]>();
+  for (const t of tasks) {
+    const at = t.type === "CALL" ? snapCallTime(t.lead.openingHours, dueAt).getTime() : dueAt.getTime();
+    byDue.set(at, [...(byDue.get(at) ?? []), t.id]);
+  }
+  let count = 0;
+  for (const [at, group] of byDue) {
+    const r = await prisma.task.updateMany({
+      where: { id: { in: group } },
+      data: { dueAt: new Date(at), status: "SCHEDULED", completedAt: null, completedByActivityId: null },
+    });
+    count += r.count;
+  }
+  return count;
 }
 
 export async function deleteTasks(ids: string[]): Promise<number> {
@@ -120,10 +137,13 @@ export async function deleteTasks(ids: string[]): Promise<number> {
   return r.count;
 }
 
-/** Leads added to the call queue get a call task due now, unless they already have one open or are do-not-call. */
+/**
+ * Leads added to the call queue get a call task due now (or at their next opening time when closed),
+ * unless they already have one open or are do-not-call.
+ */
 export async function ensureCallTasks(leadIds: string[], now = new Date()): Promise<number> {
   const [leads, open] = await Promise.all([
-    prisma.lead.findMany({ where: { id: { in: leadIds }, doNotCall: false }, select: { id: true } }),
+    prisma.lead.findMany({ where: { id: { in: leadIds }, doNotCall: false }, select: { id: true, openingHours: true } }),
     prisma.task.findMany({
       where: { leadId: { in: leadIds }, status: "SCHEDULED", type: "CALL" },
       select: { leadId: true },
@@ -132,7 +152,7 @@ export async function ensureCallTasks(leadIds: string[], now = new Date()): Prom
   const has = new Set(open.map((t) => t.leadId));
   const data = leads
     .filter((l) => !has.has(l.id))
-    .map((l) => ({ leadId: l.id, type: "CALL" as const, dueAt: now, note: "Queued for a call" }));
+    .map((l) => ({ leadId: l.id, type: "CALL" as const, dueAt: snapCallTime(l.openingHours, now), note: "Queued for a call" }));
   if (data.length === 0) return 0;
   const r = await prisma.task.createMany({ data });
   return r.count;
@@ -157,13 +177,20 @@ export async function leadOpenTasks(leadId: string): Promise<Task[]> {
   });
 }
 
-/** Focus mode queue: open tasks due by the end of today, in work order. Do-not-call leads' call tasks are left out. */
+/**
+ * Focus mode queue: open tasks due by the end of today, in work order. Do-not-call leads' call tasks are left out.
+ * Call tasks on leads that are closed right now go to the back, so the queue starts with who can pick up.
+ */
 export async function focusQueue(now = Date.now()): Promise<TaskRow[]> {
   const tasks = await prisma.task.findMany({
     where: { status: "SCHEDULED", dueAt: { lte: new Date(endOfDay(now)) } },
     include: { lead: { select: LEAD_SELECT } },
   });
-  return tasks.filter((t) => !(t.type === "CALL" && t.lead.doNotCall)).sort((a, b) => compareTasks(a, b, now));
+  const closedNow = (t: TaskRow) =>
+    t.type === "CALL" && openState(parseStoredHours(t.lead.openingHours), now).state === "closed" ? 1 : 0;
+  return tasks
+    .filter((t) => !(t.type === "CALL" && t.lead.doNotCall))
+    .sort((a, b) => closedNow(a) - closedNow(b) || compareTasks(a, b, now));
 }
 
 export async function dueTaskCount(now = Date.now()): Promise<number> {
