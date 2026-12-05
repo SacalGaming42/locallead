@@ -10,6 +10,7 @@ import { serializeHours, type Range, type WeeklyHours } from "../lib/hours";
 import { prisma as appDb } from "../lib/db";
 import { logCall } from "../lib/activity";
 import { createCadence, enrolLeads, updateEnrollments } from "../lib/cadences";
+import { defaultDealName } from "../lib/deal-meta";
 
 const prisma = new PrismaClient();
 
@@ -515,8 +516,62 @@ async function main() {
   const pause = socialIds[1] ? await prisma.enrollment.findFirst({ where: { leadId: socialIds[1] } }) : null;
   if (pause) await updateEnrollments([pause.id], "pause");
 
+  // deals: a small pipeline across every stage (warm leads first), so the Deals board and Reports have data
+  const warmFirst = await prisma.lead.findMany({
+    where: { crmStatus: { not: "NEW" } },
+    orderBy: [{ lastContactedAt: "desc" }, { opportunityScore: "desc" }],
+  });
+  const rank = (s: CrmStatus) => ({ MEETING_BOOKED: 0, INTERESTED: 1, QUEUED: 2 })[s as string] ?? 3;
+  warmFirst.sort((a, b) => rank(a.crmStatus) - rank(b.crmStatus));
+  const noon = (daysFromNow: number) => {
+    const d = new Date(now + daysFromNow * DAY);
+    d.setUTCHours(12, 0, 0, 0);
+    return d;
+  };
+  const DEALS: {
+    stage: "DEMO" | "PROPOSAL" | "NEGOTIATION" | "WON" | "LOST";
+    amount: number;
+    ageDays: number;
+    stageDaysAgo: number;
+    closeInDays?: number;
+    nextStep?: string;
+    reason?: string;
+    note?: string;
+  }[] = [
+    { stage: "NEGOTIATION", amount: 1400, ageDays: 12, stageDaysAgo: 2, closeInDays: 5, nextStep: "Send final quote with hosting included" },
+    { stage: "PROPOSAL", amount: 950, ageDays: 8, stageDaysAgo: 3, closeInDays: 10, nextStep: "Walk through the mock-up on a call" },
+    { stage: "DEMO", amount: 650, ageDays: 3, stageDaysAgo: 3, closeInDays: 21, nextStep: "Book a 15-minute demo" },
+    { stage: "PROPOSAL", amount: 1200, ageDays: 10, stageDaysAgo: 6, closeInDays: -1, nextStep: "Chase: proposal sent last week" },
+    { stage: "DEMO", amount: 800, ageDays: 1, stageDaysAgo: 1, closeInDays: 14 },
+    { stage: "WON", amount: 1100, ageDays: 20, stageDaysAgo: 4, reason: "DEMO", note: "The mock-up sold it" },
+    { stage: "WON", amount: 750, ageDays: 16, stageDaysAgo: 9, reason: "PRICE" },
+    { stage: "LOST", amount: 900, ageDays: 14, stageDaysAgo: 6, reason: "DIY", note: "Nephew is building one" },
+  ];
+  let dealCount = 0;
+  for (const [i, d] of DEALS.entries()) {
+    const lead = warmFirst[i];
+    if (!lead) break;
+    const closed = d.stage === "WON" || d.stage === "LOST";
+    await prisma.deal.create({
+      data: {
+        leadId: lead.id,
+        name: defaultDealName(lead.businessName),
+        amount: d.amount,
+        stage: d.stage,
+        closeDate: closed ? noon(-d.stageDaysAgo) : d.closeInDays !== undefined ? noon(d.closeInDays) : null,
+        closedAt: closed ? new Date(now - d.stageDaysAgo * DAY) : null,
+        closeReason: d.reason ?? null,
+        closeNote: d.note ?? null,
+        nextStep: d.nextStep ?? null,
+        stageChangedAt: new Date(now - d.stageDaysAgo * DAY),
+        createdAt: new Date(now - d.ageDays * DAY),
+      },
+    });
+    dealCount++;
+  }
+
   console.log(
-    `Seed complete: removed ${deleted.count}, inserted ${created.count} leads, ${calls} logged calls, ${tasks.count} tasks and 2 cadences (${e1.enrolled + e2.enrolled} leads enrolled).`,
+    `Seed complete: removed ${deleted.count}, inserted ${created.count} leads, ${calls} logged calls, ${tasks.count} tasks, 2 cadences (${e1.enrolled + e2.enrolled} leads enrolled) and ${dealCount} deals.`,
   );
 }
 
