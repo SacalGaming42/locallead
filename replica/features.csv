@@ -1,0 +1,210 @@
+feature,area,priority,original,clone,notes
+Connect-rate and conversation-to-meeting funnel,analytics,must,yes,partial,Apollo metrics: calls -> connects -> conversations -> meetings | Phase 5
+Two-layer model: discovered records vs saved/worked leads,data model,must,yes,no,Our analog: scraped Places results (staging) vs Lead rows in CRM pipeline
+Dedupe on create (id > crm id > email > name+company),data quality,must,yes,yes,We dedupe by googleMapsUrl then phone; add name+address fallback | LocalLead: Maps URL > phone
+Click-to-call from any phone number,dialer,must,yes,yes,tel: link (phone/softphone) for v1; Twilio Voice for in-browser | LocalLead: tel: links + copy
+Call dispositions (team-configurable),dialer,must,yes,partial,Our No Answer / Callback / Interested / Not Interested buttons; make the list editable | LocalLead: 4 fixed buttons | Phase 5
+Call notes,dialer,must,yes,yes,Already in our cockpit (auto-save on blur) | LocalLead: autosave on blur
+Manual call logging (call made outside the app),dialer,must,yes,yes,Apollo has external call record API; for us the default when using tel: | Phase 5
+Call duration and timestamps,dialer,must,yes,yes,Manual start/stop timer if using tel: | Phase 5
+Left-voicemail disposition,dialer,must,yes,yes,Simple disposition value | Phase 5
+Power dialer (sequential auto-advance),dialer,must,yes,partial,"Clone v1: ""next lead"" auto-advance with tel: handoff; v2 Twilio auto-dial | LocalLead: J/K next lead in drawer"
+Call opt-out per contact,dialer,must,yes,yes,"Respect ""do not call again"" | Phase 5"
+Calls log page with filters,dialer,must,yes,yes,Filter by disposition/date/duration | Phase 5
+Google Maps local business search + import,discovery,must,yes,yes,Apollo shipped this in 2026 (60 results/search with rating/reviews/website). This IS our core; add website-status classification which Apollo lacks | LocalLead: scraper modal + Playwright/Places + website classifier
+Dynamic variables with fallbacks,email,must,yes,partial,Same engine powers call scripts ({{businessName}} {{reviewCount}} {{city}}) | LocalLead: cold-call script template
+CSV export with field picker,import/export,must,yes,partial,Already in CLAUDE.md spec | LocalLead: fixed columns
+Static lists (contacts/accounts),lists,must,yes,no,= our Call Queue and named lists
+Contact record page with tabs,records,must,yes,no,Our drawer covers this; add Activity + All fields tabs
+Inline field editing,records,must,yes,no,
+Activity timeline + log activity,records,must,yes,yes,Call log entries with disposition + timestamp | Phase 5
+Single stage per record + stage pipeline,records,must,yes,partial,"Already have crmStatus enum; make configurable | LocalLead: crmStatus enum, no pipeline view"
+Location filters (city / postal / radius),search,must,yes,no,City + neighborhood; radius could
+Filter rail with collapsible sections and include/exclude,search UI,must,yes,partial,"Category / city / website status / min reviews / min rating | LocalLead: rail exists; no exclude, not collapsible"
+Dense sortable data table with column picker,search UI,must,yes,partial,Add/remove/reorder/resize/freeze; persist per view | LocalLead: sortable dense table; no column picker
+Pagination (25/page) and result counts,search UI,must,yes,no,Server-side paging over SQLite
+Bulk select: page / all / N,search UI,must,yes,partial,Cap irrelevant locally but keep N-select | LocalLead: checkbox select; no select-all-N
+Bulk action bar (list / export / stage / owner),search UI,must,yes,partial,Owner irrelevant (single user) | LocalLead: queue + CSV export only
+Sequence with ordered steps,sequences,must,yes,no,Core engine; steps run in order with a wait between them
+Step type: phone call (creates call task),sequences,must,yes,no,Main step type for us
+Step type: action item / custom task,sequences,must,yes,no,"E.g. ""drive by"" or ""send WhatsApp"" reminders"
+Wait in minutes / hours / days,sequences,must,yes,no,wait_time + wait_mode
+Step note / call script per step,sequences,must,yes,no,Clone: attach a call script template to call steps
+Activate / pause / archive sequence,sequences,must,yes,no,
+Sequence schedule windows (per weekday ranges + timezone),sequences,must,yes,no,"Reuse as ""call hours"" matching local business opening hours"
+Finish on positive call outcome / meeting booked,sequences,must,no,no,Apollo docs centre on email; clone should auto-finish on Interested / Meeting booked dispositions
+Enrolment safety checks (already in another sequence / no phone / duplicates),sequences,must,yes,no,Apollo checks email; clone checks phone present and not DNC
+Sequence contact statuses (active/paused/finished/bounced/not sent),sequences,must,yes,no,"Bounced -> ""wrong number"" for us"
+Task queue page grouped by type,tasks,must,yes,no,
+Task types (call / email / action item / LinkedIn),tasks,must,yes,no,Drop LinkedIn
+Task priority and due date-time,tasks,must,yes,no,
+Task status (scheduled/completed/skipped),tasks,must,yes,no,
+Callback scheduling (task from disposition),tasks,must,yes,no,Callback later -> call task at chosen time; Apollo does this via follow-up task
+Task focus mode (work queue one by one),tasks,must,yes,no,Matches our J/K next-lead cockpit
+Create task from contact/deal/sequence,tasks,must,yes,no,
+AI lead scoring,ai,should,yes,no,We already compute opportunityScore rule-based
+AI assistant finds local businesses via Google Maps,ai,should,yes,no,Apollo added this Sept 2026; directly overlaps our core scraper
+Sequence analytics (per step funnel),analytics,should,yes,no,Calls made / connects / interested per step
+Pre-built dashboards,analytics,should,yes,no,Dials / connects / interested / meetings per day
+Goals (e.g. 50 dials/day),analytics,should,yes,no,Single-user daily target bar
+Merge duplicates,data quality,should,yes,no,
+Data Health Center,data quality,should,yes,no,Our version: dead/changed websites
+Deals with stages,deals,should,yes,no,Website-build deals: Proposal / Demo / Won / Lost
+Kanban board with drag,deals,should,yes,no,
+Deal amount / close date / probability / forecast category,deals,should,yes,no,Drop forecast category
+Won / lost reasons,deals,should,yes,no,
+In-browser dialer widget,dialer,should,yes,no,Needs Twilio Voice (or similar) + paid number
+Call purposes (team-configurable),dialer,should,yes,no,Simple list
+Call sentiment (positive/neutral/negative),dialer,should,yes,no,Derive from disposition
+DNC flag per phone number,dialer,should,yes,no,Store manually; national DNC lookups need a provider
+Email templates library,email,should,yes,no,
+Unresolved-variable send guard,email,should,yes,no,Block script/email if a required variable is empty
+One-off email composer,email,should,yes,no,mailto: link is enough at first
+Reveal email button (credit),enrichment,should,yes,no,Our version: 'Find email' by scraping website/FB page; cost = time not credits
+Async enrichment with pending state,enrichment,should,yes,no,Website health checks and email scrapes run as background jobs
+Bulk enrichment,enrichment,should,yes,no,Re-check website status for selected leads
+CSV import with field mapping,import/export,should,yes,no,Bring in leads from other directories
+CSV export of calls/tasks,integrations,should,no,no,Apollo exports via API; our own CSV export is easy and useful
+Lists hub,lists,should,yes,no,
+Meeting outcome tracking (attended/no-show),meetings,should,yes,no,Simple field on meeting record
+Home page with onboarding checklist and widgets,navigation,should,yes,no,Today view: calls due
+Account record page,records,should,yes,no,For local SMB lead == business; merge with contact into one Lead record
+Auto stage transitions,records,should,yes,no,E.g. log 'No answer' x3 -> Unresponsive
+Custom fields (typed),records,should,yes,no,string/textarea/number/date/datetime/boolean
+Multiple phone numbers per record with type,records,should,yes,no,Maps phone + site phone + mobile from FB
+Saved searches (named filter sets),search,should,yes,no,Stored filter JSON; also serves as dynamic list
+Industry / NAICS / SIC filters,search,should,yes,no,Our equivalent: Google place category
+Applied-filter breadcrumb chips,search UI,should,yes,no,Click chip to remove
+Total / Net new / Saved tabs,search UI,should,yes,no,Map to All / New (never contacted) / Worked
+Step type: manual email,sequences,should,yes,no,Only when an email is known
+Step type: SMS / WhatsApp step,sequences,should,no,no,NOT in Apollo; strong fit for local SMBs; needs Twilio SMS or wa.me links
+Step priority (high/medium/low),sequences,should,yes,no,Drives task ordering
+Auto-skip task after N days,sequences,should,yes,no,Keeps queue clean
+Skip holidays,sequences,should,yes,no,Local public holidays (e.g. Romania)
+Finish on reply,sequences,should,yes,no,Clone equivalent: finish on positive call disposition
+Exclude by contact/account stage,sequences,should,yes,no,Map to our crmStatus (e.g. never enrol NOT_INTERESTED)
+Bulk pause/resume/finish/remove contacts,sequences,should,yes,no,
+Review-based signals,signals,should,no,no,Not in Apollo: new reviews / rating drop / owner replies as 'hot' signal
+Task adherence (on time / late / overdue),tasks,should,yes,no,
+Bulk complete/skip/reschedule tasks,tasks,should,yes,no,
+AI-generated sequence,ai,could,yes,no,Needs an LLM API; nice-to-have
+AI email writer / rephrase,ai,could,yes,no,Needs LLM API
+AI assistant chat,ai,could,yes,no,LLM API
+AI context center (company context for AI),ai,could,yes,no,
+Saved-search alerts (daily/weekly/monthly email),alerts,could,yes,no,"Local alternative: badge ""N new matches since last visit"""
+Re-run discovery on schedule to find new businesses,alerts,could,yes,no,Our version of alerts: periodic Maps re-scrape per saved query
+Custom report builder,analytics,could,yes,no,
+Call transcripts,conversations,could,yes,no,Needs recording + speech-to-text (e.g. Whisper locally or a paid STT API)
+AI call summary (outcome/next steps/objections),conversations,could,yes,no,LLM over transcript; or over typed notes (cheaper)
+Credit ledger and per-action cost preview,credits,could,yes,no,Reuse as API-cost meter for Google Places calls
+Scheduled re-enrichment,data quality,could,yes,no,Periodic re-scrape of Maps listing + website check
+Deal custom fields,deals,could,yes,no,
+Caller ID selection,dialer,could,yes,no,Twilio
+Buy / manage phone numbers,dialer,could,yes,no,Twilio number purchase
+Inbound call forwarding to personal phone,dialer,could,yes,no,Twilio
+Call recording,dialer,could,yes,no,Twilio recording; consent rules (EU two-party in some states) must be respected
+Voicemail drop (pre-recorded),dialer,could,yes,no,Twilio; legal limits on prerecorded messages
+Continue to next number after voicemail,dialer,could,yes,no,Many SMBs have mobile + landline
+Max emails per day per sequence,email,could,yes,no,
+Mailbox connection (Gmail/Outlook/SMTP),email,could,yes,no,Only if we send email; SMTP is simplest locally
+Per-mailbox daily/hourly limits and delay,email,could,yes,no,Needed only if auto email is built
+Snippets / reusable blocks,email,could,yes,no,
+Conditional blocks in templates,email,could,yes,no,E.g. different line if websiteStatus = SOCIAL_ONLY
+Open and click tracking,email,could,yes,no,Needs a public tracking host; hard for local-first
+Inbox with reply sentiment classification,email,could,yes,no,
+CSV enrichment (file in / file out),enrichment,could,yes,no,
+Waterfall enrichment across providers,enrichment,could,yes,no,Pluggable provider chain (Places API -> Playwright -> directory) mirrors this
+Email/phone validation,enrichment,could,yes,no,Basic phone normalization + libphonenumber line type
+Chrome extension on Google Maps / business site,extension,could,no,no,Save a business from its Maps page into our DB; clone-only idea
+Async export history,import/export,could,yes,no,Local exports are instant
+Public REST API,integrations,could,yes,no,Our Next.js API routes already exist
+MCP / AI assistant prospecting,integrations,could,yes,no,
+Dynamic lists,lists,could,no,no,Apollo has none; saved searches fill the role
+Tags,lists,could,no,no,Apollo uses lists as labels; tags optional
+Meeting types and booking link,meetings,could,yes,no,Local owners prefer phone; Cal.com embed could cover it
+Public booking page,meetings,could,yes,no,Needs public hosting; not local-first
+Calendar sync (Google/Outlook),meetings,could,yes,no,Google Calendar API
+Pre-meeting brief,meetings,could,yes,no,We already have qualification snapshot
+Files on record,records,could,yes,no,
+Phone DNC status,records,could,yes,no,Country-specific; Apollo dropped FR/CA screening in 2026
+Default saved view,search,could,yes,no,
+Company headcount range filter,search,could,yes,no,Not available from Maps; maybe manual field
+Keyword tag filters,search,could,yes,no,Free-text over name/category/notes
+Technographics filter,search,could,yes,no,Could detect CMS of existing site (Wix/WordPress) from health check
+Lookalike companies,search,could,yes,no,Same category + nearby + similar review profile
+Email status filter,search,could,yes,no,If we scrape emails from sites/FB; mostly phone-first
+Step type: automatic email,sequences,could,yes,no,Needs SMTP/Gmail sending; low value without emails
+Exact date-time step scheduling,sequences,could,yes,no,sequence_by_exact_daytime
+Sequence folders and labels,sequences,could,yes,no,
+A/B variants on email steps,sequences,could,yes,no,Could extend to A/B call scripts (not in Apollo)
+Use contact's time zone,sequences,could,yes,no,Usually single city; low need
+Pause on out-of-office with auto-resume,sequences,could,yes,no,Email-specific
+Add contacts paused with auto-unpause date,sequences,could,yes,no,
+Custom stages editor,settings,could,yes,no,
+System activity / audit log,settings,could,yes,no,Simple activity table helps
+Custom AI signals / AI research columns,signals,could,yes,no,Optional local LLM prompt per row (e.g. summarize reviews)
+Task recommendations ranking,tasks,could,yes,no,Rank by opportunity score + overdue
+Workflow automation (trigger -> action),workflows,could,yes,no,A few hard-coded rules are enough at first
+Scheduled AI agents (lead discovery / sequence creation / optimisation),ai,skip,yes,no,Pro/Org only; Slack-based approval
+Plan gating and upsell,billing,skip,yes,no,
+Ask-AI across calls,conversations,skip,yes,no,
+Trackers / scorecards / coaching,conversations,skip,yes,no,Team coaching feature
+Comments / clips / playlists,conversations,skip,yes,no,Team feature
+Meeting notetaker bot (video),conversations,skip,yes,no,
+Per-user credit caps,credits,skip,yes,no,Single user
+275M-contact / 30M-company global database,data,skip,yes,no,Cannot be cloned; proprietary + contributor network
+Living contributor network (email/CRM data sharing),data,skip,yes,no,Cannot and should not clone
+Partner data (Bombora intent; LeadMagic/Trestle validators),data,skip,yes,no,Commercial data deals
+Job change alerts,data quality,skip,yes,no,Person-level employment data unavailable
+Multiple pipelines,deals,skip,yes,no,
+Local presence numbers,dialer,skip,yes,no,Apollo add-on; would need many Twilio numbers; single-city use makes it moot
+Inbound block list / spam suggestions,dialer,skip,yes,no,
+Parallel dialer (up to 5 lines),dialer,skip,yes,no,Apollo add-on; drops answered-late calls; poor fit for small local businesses
+Mailbox rotation across several mailboxes,email,skip,yes,no,Single user
+Email warmup network,email,skip,yes,no,Requires a warmup network; third-party (e.g. Warmup service) if ever
+Deliverability score and domain health,email,skip,yes,no,
+Buy domains/mailboxes in-app,email,skip,yes,no,Partner service
+Reveal phone button (credit),enrichment,skip,yes,no,Phone already public from Maps
+Chrome extension LinkedIn overlay,extension,skip,yes,no,LinkedIn irrelevant for local SMBs
+Chrome extension Gmail sidebar,extension,skip,yes,no,Engagement slice
+Salesforce / HubSpot two-way sync,integrations,skip,yes,no,Local-first; CSV is enough
+Slack app,integrations,skip,yes,no,
+MCP / Claude / ChatGPT connectors,integrations,skip,yes,no,
+CRM sync (Salesforce/HubSpot),integrations,skip,yes,no,
+List sharing permissions,lists,skip,yes,no,Single user
+Round robin / inbound routers,meetings,skip,yes,no,Team feature
+Form builder and form enrichment,meetings,skip,yes,no,Inbound add-on
+Customisable home layouts,navigation,skip,yes,no,
+Owners and teams,records,skip,yes,no,Single user
+Boolean job-title search,search,skip,yes,no,No titles for local SMB owners from Maps
+Seniority / department / job function filters,search,skip,yes,no,Person-level B2B data we will not have
+Revenue range filter,search,skip,yes,no,No data source
+Funding filters,search,skip,yes,no,Irrelevant to local SMBs
+Job postings filters,search,skip,yes,no,No data
+Headcount growth filter,search,skip,yes,no,No data
+Personas,search,skip,yes,no,No person targeting
+Awards & certifications filter,search,skip,yes,no,
+Step type: LinkedIn steps (connect/message/view/interact),sequences,skip,yes,no,Local SMB owners rarely on LinkedIn; manual reminder only if ever
+Same-account reply pause,sequences,skip,yes,no,One contact per business typically
+Users / teams / permission profiles,settings,skip,yes,no,Single user
+View as permission profile,settings,skip,yes,no,
+Per-user credit caps,settings,skip,yes,no,No credits in clone
+Website visitor tracking,signals,skip,yes,no,Prospects have no sites to track; we are not the vendor
+Buying intent topics (Bombora),signals,skip,yes,no,Third-party data deal
+News / funding signals,signals,skip,yes,no,
+Workflow enrolment approval,workflows,skip,yes,no,
+200+ workflow integrations,workflows,skip,yes,no,Zapier-style; not needed
+Website status classification (none / social-only / broken / no-SSL),qualification,must,no,yes,LocalLead core edge; Apollo Maps import lacks it
+Opportunity score from reviews + website gap,qualification,must,no,yes,
+Pitch script generated from the lead's actual website gap,cockpit,must,no,yes,
+Phone-first cadence: call/action steps feed one task queue,sequences,must,no,no,fixes.md #1
+Callback later creates a dated call task,tasks,must,no,no,fixes.md #1
+Open-now filter from Google opening hours,dialer,must,no,no,fixes.md #2
+Callbacks and cadence steps only inside opening hours,tasks,should,no,no,fixes.md #2
+Wrong-number disposition flags phone + last-verified date + re-check listing,data quality,must,no,partial,fixes.md #3 | Phase 5
+Estimated Google cost preview before Places API scrape (no credits),discovery,should,no,no,fixes.md #4
+Keyboard for every cockpit action,UX,should,no,partial,fixes.md #5; J/K + disposition keys exist
+Server-side filtering + pagination (instant at 10k leads),performance,should,no,no,fixes.md #5
+Outcome funnel by category / area / website status,analytics,should,no,no,fixes.md #6
+Full export (CSV/JSON) + import back; data in your own SQLite file,import/export,should,no,partial,fixes.md #7; CSV export exists
+Do-not-call flag blocks future tasks and cadences,compliance,must,no,partial,fixes.md #8 | Phase 5
