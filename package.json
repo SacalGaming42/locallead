@@ -2,6 +2,8 @@
   "name": "locallead",
   "version": "0.1.0",
   "private": true,
+  "description": "Local-first lead finder and cold-calling cockpit for businesses with no website.",
+  "license": "MIT",
   "engines": {
     "node": ">=20.9"
   },

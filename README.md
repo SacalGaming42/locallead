@@ -1,10 +1,69 @@
+<div align="center">
+
 # LocalLead
 
-Find local businesses with no website, a Facebook-only page or a broken site, then cold-call them from one screen: lead table with filters, call cockpit with script and timer, tasks, cadences, deals pipeline and reports.
+**Find local businesses that have great reviews but no real website, then call them from one screen.**
 
-Everything runs on your own computer. Your leads live in one file (`prisma/dev.db`) that never leaves your machine and is never committed to git.
+[![CI](https://github.com/SacalGaming42/locallead/actions/workflows/ci.yml/badge.svg)](https://github.com/SacalGaming42/locallead/actions/workflows/ci.yml)
+![macOS · Windows · Linux](https://img.shields.io/badge/runs%20on-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555)
+![Node 20.9+](https://img.shields.io/badge/node-20.9%2B-339933?logo=node.js&logoColor=white)
+![Next.js 16](https://img.shields.io/badge/Next.js-16-000?logo=next.js)
+[![MIT license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-Works on **macOS** (Apple Silicon and Intel), **Windows** and **Linux**.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/cockpit-dark.png">
+  <img alt="LocalLead: filtered lead table with the cold-call cockpit open on a 4.5-star auto repair shop that has no website" src="docs/screenshots/cockpit-light.png">
+</picture>
+
+</div>
+
+A plumber with 90 glowing Google reviews and no website is a warm lead for anyone who builds websites. LocalLead finds those businesses on Google Maps, checks whether their listed site is missing, just a Facebook or Instagram page, or broken, scores each one, and gives you a cockpit to work through them by phone.
+
+It runs entirely on your own computer: one command to install, no account, no cloud. Your leads live in a single SQLite file that never leaves your machine.
+
+## What it does
+
+- **Lead finder.** Search "dentist" in "Sector 1, Bucharest" and it pulls listings from Google Maps (headless browser, free) or the Google Places API (optional key), skips duplicates, and saves new ones.
+- **Website checker.** Every listed site is probed and labeled: *No website*, *FB / IG only*, *Broken*, *No SSL* or *Active*. Redirects, bot walls and moved pages are handled, so live sites don't get flagged by mistake.
+- **Opportunity score.** 0–100 from website status, rating, review count and whether there's a phone number, so the best leads sort to the top.
+- **Prospecting table.** Filters for category, area, website status, rating, reviews and opening hours ("Open now"), saved views, lists, bulk actions, CSV export.
+- **Cold-call cockpit.** Click a row and a side panel opens with click-to-call, a pitch script filled in with the business's own numbers, one-key call outcomes, notes, and `J` / `K` to move to the next lead without losing your place.
+- **Tasks and cadences.** Callbacks land on a Tasks page. Cadences run a lead through a sequence of calls and actions and track which steps convert.
+- **Deals pipeline.** Drag deals across Demo → Proposal → Negotiation → Won / Lost, with weighted pipeline value, win rate and loss reasons.
+- **Reports.** Dials, connects, conversations and meetings over time, a funnel, and which categories, areas and call hours convert best.
+- **Your data stays yours.** JSON backup, CSV export, and a merge-only import for sharing lead lists with a friend.
+
+<table>
+  <tr>
+    <td width="50%"><img alt="Deals board with Demo, Proposal, Negotiation, Won and Lost columns and pipeline totals" src="docs/screenshots/deals.png"></td>
+    <td width="50%"><img alt="Reports page with a call funnel, per-day charts and conversion by category" src="docs/screenshots/reports.png"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub><b>Deals pipeline</b></sub></td>
+    <td align="center"><sub><b>Reports</b></sub></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img alt="A four-step cadence with per-step conversion and the leads currently in it" src="docs/screenshots/cadences.png"></td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center"><sub><b>Cadences</b></sub></td>
+  </tr>
+</table>
+
+<sub>Screenshots use the made-up demo data from <code>npm run setup -- --demo</code>.</sub>
+
+## Quick start
+
+```
+git clone https://github.com/SacalGaming42/locallead.git
+cd locallead
+npm run setup -- --demo
+npm run app
+```
+
+Open **http://localhost:3000**. New to Node or Git? The step-by-step guide is below.
+
+---
 
 ## 1. Install the tools (once)
 
@@ -99,3 +158,7 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | `npm run db:seed` | demo data; refuses if the database has leads (`SEED_FORCE=1` replaces everything) |
 
 CI runs setup, checks, a build and a smoke test on macOS, Windows and Linux on every push (`.github/workflows/ci.yml`).
+
+## License
+
+[MIT](LICENSE). Use the lead finder responsibly: the headless-browser mode reads Google Maps like a person would, which Google's terms don't allow for automated use, so keep it to small searches for your own prospecting, or use the Places API.
