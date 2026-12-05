@@ -25,26 +25,26 @@ Dense sortable data table with column picker,search UI,must,yes,partial,Add/remo
 Pagination (25/page) and result counts,search UI,must,yes,no,Server-side paging over SQLite
 Bulk select: page / all / N,search UI,must,yes,partial,Cap irrelevant locally but keep N-select | LocalLead: checkbox select; no select-all-N
 Bulk action bar (list / export / stage / owner),search UI,must,yes,partial,Owner irrelevant (single user) | LocalLead: queue + CSV export only
-Sequence with ordered steps,sequences,must,yes,no,Core engine; steps run in order with a wait between them
-Step type: phone call (creates call task),sequences,must,yes,no,Main step type for us
-Step type: action item / custom task,sequences,must,yes,no,"E.g. ""drive by"" or ""send WhatsApp"" reminders"
-Wait in minutes / hours / days,sequences,must,yes,no,wait_time + wait_mode
-Step note / call script per step,sequences,must,yes,no,Clone: attach a call script template to call steps
-Activate / pause / archive sequence,sequences,must,yes,no,
-Sequence schedule windows (per weekday ranges + timezone),sequences,must,yes,partial,"Phase 7: per-lead weekly ranges (Europe/Bucharest) from opening hours; no user-level schedule yet"
-Finish on positive call outcome / meeting booked,sequences,must,no,no,Apollo docs centre on email; clone should auto-finish on Interested / Meeting booked dispositions
-Enrolment safety checks (already in another sequence / no phone / duplicates),sequences,must,yes,no,Apollo checks email; clone checks phone present and not DNC
-Sequence contact statuses (active/paused/finished/bounced/not sent),sequences,must,yes,no,"Bounced -> ""wrong number"" for us"
+Sequence with ordered steps,sequences,must,yes,yes,Phase 8: Cadence + CadenceStep; each step's task is created when the previous one is settled
+Step type: phone call (creates call task),sequences,must,yes,yes,Phase 8: CALL steps create call tasks
+Step type: action item / custom task,sequences,must,yes,yes,Phase 8: ACTION steps create action-item tasks (calls never settle them)
+Wait in minutes / hours / days,sequences,must,yes,yes,"Phase 8: delayMinutes per step, edited as minutes / hours / days; up to 90 days"
+Step note / call script per step,sequences,must,yes,yes,Phase 8: step note becomes the task note; optional per-step script with {variables} replaces the cockpit pitch
+Activate / pause / archive sequence,sequences,must,yes,yes,Phase 8: pause removes open step tasks and resumes from now; archive finishes live leads
+Sequence schedule windows (per weekday ranges + timezone),sequences,must,yes,partial,Phase 7: per-lead weekly ranges (Europe/Bucharest) from opening hours; Phase 8 cadence call steps snap into them; no user-level schedule yet
+Finish on positive call outcome / meeting booked,sequences,must,no,yes,Phase 8: Interested / Meeting booked (call or status change) end the cadence; undo restores it
+Enrolment safety checks (already in another sequence / no phone / duplicates),sequences,must,yes,yes,"Phase 8: skips DNC, no phone / wrong number (if the cadence has calls), Not interested / Meeting booked, already in a cadence; counts shown per reason"
+Sequence contact statuses (active/paused/finished/bounced/not sent),sequences,must,yes,yes,"Phase 8: ACTIVE / PAUSED / FINISHED + exit reason (completed, interested, meeting, not interested, DNC, wrong number = bounced, manual)"
 Task queue page grouped by type,tasks,must,yes,yes,Phase 6: /tasks grouped by due (overdue/today/upcoming) with a type filter
 Task types (call / email / action item / LinkedIn),tasks,must,yes,partial,Phase 6: call + action item (no email/LinkedIn by design)
 Task priority and due date-time,tasks,must,yes,yes,Phase 6
 Task status (scheduled/completed/skipped),tasks,must,yes,yes,Phase 6
 Callback scheduling (task from disposition),tasks,must,yes,yes,Phase 6: CALLBACK outcome creates a HIGH call task
 Task focus mode (work queue one by one),tasks,must,yes,yes,"Phase 6: /?focus=1 drives the cockpit through due tasks, auto-advances"
-Create task from contact/deal/sequence,tasks,must,yes,partial,Phase 6: from the lead cockpit; sequences in Phase 8
+Create task from contact/deal/sequence,tasks,must,yes,yes,Phase 6: from the lead cockpit; Phase 8: cadence steps generate tasks
 AI lead scoring,ai,should,yes,no,We already compute opportunityScore rule-based
 AI assistant finds local businesses via Google Maps,ai,should,yes,no,Apollo added this Sept 2026; directly overlaps our core scraper
-Sequence analytics (per step funnel),analytics,should,yes,no,Calls made / connects / interested per step
+Sequence analytics (per step funnel),analytics,should,yes,partial,"Phase 8: per step open / done / skipped, calls and connects; per cadence wins and exit reasons. Full funnel in Phase 9"
 Pre-built dashboards,analytics,should,yes,no,Dials / connects / interested / meetings per day
 Goals (e.g. 50 dials/day),analytics,should,yes,no,Single-user daily target bar
 Merge duplicates,data quality,should,yes,no,
@@ -78,12 +78,12 @@ Applied-filter breadcrumb chips,search UI,should,yes,no,Click chip to remove
 Total / Net new / Saved tabs,search UI,should,yes,no,Map to All / New (never contacted) / Worked
 Step type: manual email,sequences,should,yes,no,Only when an email is known
 Step type: SMS / WhatsApp step,sequences,should,no,no,NOT in Apollo; strong fit for local SMBs; needs Twilio SMS or wa.me links
-Step priority (high/medium/low),sequences,should,yes,no,Drives task ordering
+Step priority (high/medium/low),sequences,should,yes,yes,Phase 8: step priority carried onto its task
 Auto-skip task after N days,sequences,should,yes,no,Keeps queue clean
 Skip holidays,sequences,should,yes,no,Local public holidays (e.g. Romania)
-Finish on reply,sequences,should,yes,no,Clone equivalent: finish on positive call disposition
-Exclude by contact/account stage,sequences,should,yes,no,Map to our crmStatus (e.g. never enrol NOT_INTERESTED)
-Bulk pause/resume/finish/remove contacts,sequences,should,yes,no,
+Finish on reply,sequences,should,yes,yes,Phase 8: finish on positive call disposition
+Exclude by contact/account stage,sequences,should,yes,yes,Phase 8: Not interested / Meeting booked leads are never enrolled
+Bulk pause/resume/finish/remove contacts,sequences,should,yes,yes,Phase 8: bulk bar on the Cadences page; pause/resume/finish in the cockpit
 Review-based signals,signals,should,no,no,Not in Apollo: new reviews / rating drop / owner replies as 'hot' signal
 Task adherence (on time / late / overdue),tasks,should,yes,yes,Phase 6: on time = done by end of due day
 Bulk complete/skip/reschedule tasks,tasks,should,yes,yes,Phase 6
@@ -197,14 +197,14 @@ Workflow enrolment approval,workflows,skip,yes,no,
 Website status classification (none / social-only / broken / no-SSL),qualification,must,no,yes,LocalLead core edge; Apollo Maps import lacks it
 Opportunity score from reviews + website gap,qualification,must,no,yes,
 Pitch script generated from the lead's actual website gap,cockpit,must,no,yes,
-Phone-first cadence: call/action steps feed one task queue,sequences,must,no,no,fixes.md #1
+Phone-first cadence: call/action steps feed one task queue,sequences,must,no,yes,fixes.md #1 | Phase 8: step tasks land on the Tasks page and in focus mode with a cadence chip
 Callback later creates a dated call task,tasks,must,no,yes,fixes.md #1 | Phase 6
 Open-now filter from Google opening hours,dialer,must,no,yes,"Phase 7: hours from Maps panel / Places regularOpeningHours; Open now / Closed now / Unknown facet; table dot, cockpit badge + editor; npm run hours:fetch backfill"
-Callbacks and cadence steps only inside opening hours,tasks,should,no,partial,"Phase 7: callbacks, queued, added and rescheduled call tasks snap to the next opening (15 min closing buffer, DST-safe); focus queue puts open-now leads first. Cadence steps: Phase 8"
+Callbacks and cadence steps only inside opening hours,tasks,should,no,yes,"Phase 7: callbacks, queued, added and rescheduled call tasks snap to the next opening (15 min closing buffer, DST-safe); focus queue puts open-now leads first. Phase 8: cadence call steps snap too; a CALLBACK pushes the next step to start after it"
 Wrong-number disposition flags phone + last-verified date + re-check listing,data quality,must,no,partial,fixes.md #3 | Phase 5
 Estimated Google cost preview before Places API scrape (no credits),discovery,should,no,no,fixes.md #4
 Keyboard for every cockpit action,UX,should,no,partial,fixes.md #5; J/K + disposition keys exist
 Server-side filtering + pagination (instant at 10k leads),performance,should,no,no,fixes.md #5
 Outcome funnel by category / area / website status,analytics,should,no,no,fixes.md #6
 Full export (CSV/JSON) + import back; data in your own SQLite file,import/export,should,no,partial,fixes.md #7; CSV export exists
-Do-not-call flag blocks future tasks and cadences,compliance,must,no,partial,fixes.md #8 | Phase 5 flag; Phase 6 skips open tasks + blocks new call tasks; cadences Phase 8
+Do-not-call flag blocks future tasks and cadences,compliance,must,no,yes,fixes.md #8 | Phase 5 flag; Phase 6 skips open tasks + blocks new call tasks; Phase 8 ends cadences and blocks enrolment

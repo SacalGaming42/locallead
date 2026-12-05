@@ -19,6 +19,7 @@
     "db:verify-activity": "tsx scripts/verify-activity.ts",
     "db:verify-tasks": "tsx scripts/verify-tasks.ts",
     "db:verify-hours": "tsx scripts/verify-hours.ts",
+    "db:verify-cadences": "tsx scripts/verify-cadences.ts",
     "hours:fetch": "tsx scripts/fetch-hours.ts"
   },
   "dependencies": {

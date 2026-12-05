@@ -4,6 +4,7 @@
  * Call tasks are snapped into the lead's opening hours when they are known (lib/hours.ts).
  */
 import type { Lead, Prisma, Task, TaskPriority, TaskStatus, TaskType } from "@prisma/client";
+import { cadenceAfterTasksDeleted, cadenceAfterTasksSettled, stepTasksBeingDeleted } from "./cadences";
 import { prisma } from "./db";
 import { openState, parseStoredHours, snapCallTime } from "./hours";
 import { compareTasks, endOfDay } from "./task-meta";
@@ -13,6 +14,9 @@ export type TaskRow = Task & {
     Lead,
     "id" | "businessName" | "category" | "city" | "neighborhood" | "phone" | "opportunityScore" | "doNotCall" | "crmStatus" | "websiteStatus" | "openingHours"
   >;
+  /** set on cadence step tasks */
+  enrollment: { cadence: { id: string; name: string } } | null;
+  cadenceStep: { position: number } | null;
 };
 
 const LEAD_SELECT = {
@@ -27,6 +31,12 @@ const LEAD_SELECT = {
   crmStatus: true,
   websiteStatus: true,
   openingHours: true,
+} as const;
+
+const ROW_INCLUDE = {
+  lead: { select: LEAD_SELECT },
+  enrollment: { select: { cadence: { select: { id: true, name: true } } } },
+  cadenceStep: { select: { position: true } },
 } as const;
 
 type Tx = Prisma.TransactionClient;
@@ -98,6 +108,7 @@ export async function reopenTasksSettledBy(tx: Tx, activityId: string): Promise<
   return r.count;
 }
 
+/** Done / skip / reopen by hand. Finishing a cadence step task schedules the cadence's next step. */
 export async function setTasksStatus(ids: string[], status: TaskStatus): Promise<number> {
   const r = await prisma.task.updateMany({
     where: { id: { in: ids } },
@@ -106,6 +117,7 @@ export async function setTasksStatus(ids: string[], status: TaskStatus): Promise
         ? { status, completedAt: null, completedByActivityId: null }
         : { status, completedAt: new Date(), completedByActivityId: null },
   });
+  if (status !== "SCHEDULED") await cadenceAfterTasksSettled(ids);
   return r.count;
 }
 
@@ -132,8 +144,11 @@ export async function rescheduleTasks(ids: string[], dueAt: Date): Promise<numbe
   return count;
 }
 
+/** Deleting a cadence's open step task counts as skipping that step: the cadence moves on. */
 export async function deleteTasks(ids: string[]): Promise<number> {
+  const steps = await stepTasksBeingDeleted(ids);
   const r = await prisma.task.deleteMany({ where: { id: { in: ids } } });
+  await cadenceAfterTasksDeleted(steps);
   return r.count;
 }
 
@@ -166,7 +181,7 @@ export async function listTasks(now = Date.now()): Promise<TaskRow[]> {
     },
     orderBy: { dueAt: "asc" },
     take: 2000,
-    include: { lead: { select: LEAD_SELECT } },
+    include: ROW_INCLUDE,
   });
 }
 
@@ -184,7 +199,7 @@ export async function leadOpenTasks(leadId: string): Promise<Task[]> {
 export async function focusQueue(now = Date.now()): Promise<TaskRow[]> {
   const tasks = await prisma.task.findMany({
     where: { status: "SCHEDULED", dueAt: { lte: new Date(endOfDay(now)) } },
-    include: { lead: { select: LEAD_SELECT } },
+    include: ROW_INCLUDE,
   });
   const closedNow = (t: TaskRow) =>
     t.type === "CALL" && openState(parseStoredHours(t.lead.openingHours), now).state === "closed" ? 1 : 0;

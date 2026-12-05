@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { CallOutcome, CrmStatus, Lead, Task } from "@prisma/client";
-import { Crosshair, Download, ListPlus, Search, X } from "lucide-react";
+import { Crosshair, Download, ListPlus, Search, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
   clearDoNotCall,
+  enrolInCadence,
   listLeads,
   logCallOutcome,
   markPhoneOk,
@@ -18,6 +20,16 @@ import {
   saveCallNotes,
   updateLeadStatus,
 } from "@/app/actions";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { EXIT_LABEL, STEP_TYPE_LABEL, enrolSummary } from "@/lib/cadence-meta";
+import type { CadenceOption } from "@/lib/cadences";
 import type { ScrapeSummary } from "@/lib/ingest";
 import type { ProviderId } from "@/lib/scraper";
 import { ScraperDialog } from "./scraper-dialog";
@@ -67,10 +79,13 @@ export function Dashboard({
   provider,
   initialActiveId = null,
   focus = null,
+  cadences,
 }: {
   initialLeads: Lead[];
   now: number;
   provider: ProviderId;
+  /** cadences leads can be enrolled in (not archived) */
+  cadences: CadenceOption[];
   initialActiveId?: string | null;
   /** focus mode (/?focus=1): work the due task queue lead by lead */
   focus?: FocusItem[] | null;
@@ -205,7 +220,7 @@ export function Dashboard({
       );
       setPickerPresets(null);
       try {
-        const { lead, activity, tasksSettled, taskCreated } = await logCallOutcome(id, outcome, {
+        const { lead, activity, tasksSettled, taskCreated, cadence } = await logCallOutcome(id, outcome, {
           durationSec,
           callbackAt: callbackAt ? callbackAt.toISOString() : null,
         });
@@ -216,6 +231,12 @@ export function Dashboard({
         if (taskCreated) parts.push(`callback ${formatWhen(new Date(taskCreated.dueAt).getTime(), Date.now())}`);
         else if (tasksSettled > 0)
           parts.push(`${tasksSettled} task${tasksSettled === 1 ? "" : "s"} ${outcome === "DO_NOT_CALL" ? "skipped" : "done"}`);
+        if (cadence.exited.length) parts.push(`cadence ended (${EXIT_LABEL[cadence.exited[0].reason]})`);
+        else if (cadence.next)
+          parts.push(
+            `next: ${STEP_TYPE_LABEL[cadence.next.type].toLowerCase()} ${cadence.next.position}/${cadence.next.total} ${formatWhen(new Date(cadence.next.dueAt).getTime(), Date.now())}`,
+          );
+        else if (cadence.completed) parts.push("cadence complete");
         toast.success(`Logged: ${def.short}`, {
           description: parts.join(" · "),
           action: { label: "Undo", onClick: () => undo(activity.id) },
@@ -268,6 +289,35 @@ export function Dashboard({
       toast.error("Couldn't queue leads");
     }
   }
+
+  const router = useRouter();
+  const enrolSelected = useCallback(async (c: CadenceOption) => {
+    const ids = [...selected];
+    try {
+      const r = await enrolInCadence(c.id, ids);
+      const s = enrolSummary(r, c.name, Date.now());
+      const description = [s.firstDueText, s.skippedText].filter(Boolean).join(" · ") || undefined;
+      if (r.enrolled === 0) {
+        toast.warning(`No leads added to “${c.name}”`, { description });
+        return;
+      }
+      toast.success(s.title, { description, action: { label: "View", onClick: () => router.push("/cadences") } });
+      const added = new Set(r.enrolledIds);
+      setLeads((prev) => prev.map((l) => (added.has(l.id) && l.crmStatus === "NEW" ? { ...l, crmStatus: "QUEUED" } : l)));
+      setSelected(new Set());
+      bumpActivity();
+    } catch (e) {
+      toast.error(e instanceof Error && e.message ? e.message : "Couldn't add leads to the cadence");
+    }
+  }, [selected, router, bumpActivity]);
+
+  const onCadenceChanged = useCallback(
+    (leadId: string, enrolled: boolean) => {
+      if (enrolled) setLeads((prev) => prev.map((l) => (l.id === leadId && l.crmStatus === "NEW" ? { ...l, crmStatus: "QUEUED" } : l)));
+      bumpActivity(); // tasks in the cockpit may have changed
+    },
+    [bumpActivity],
+  );
 
   async function onScrapeComplete(summary: ScrapeSummary) {
     try {
@@ -480,6 +530,37 @@ export function Dashboard({
                     <Button size="sm" onClick={queueSelected} className="bg-blue-600 text-white hover:bg-blue-700">
                       <ListPlus /> Add to call queue
                     </Button>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="sm" variant="outline" className="bg-background">
+                          <Workflow /> Add to cadence
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="start" className="min-w-60">
+                        <DropdownMenuLabel>
+                          Enrol {selected.size} lead{selected.size === 1 ? "" : "s"} in
+                        </DropdownMenuLabel>
+                        {cadences.length === 0 ? (
+                          <DropdownMenuItem asChild>
+                            <Link href="/cadences">No cadences yet. Build one</Link>
+                          </DropdownMenuItem>
+                        ) : (
+                          cadences.map((c) => (
+                            <DropdownMenuItem key={c.id} onSelect={() => enrolSelected(c)} className="justify-between gap-3">
+                              <span className="truncate">{c.name}</span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {c.status === "PAUSED" ? "paused · " : ""}
+                                {c.steps} steps
+                              </span>
+                            </DropdownMenuItem>
+                          ))
+                        )}
+                        <DropdownMenuSeparator />
+                        <p className="max-w-60 px-2 py-1 text-[11px] text-muted-foreground">
+                          Skips do-not-call, no-phone, wrong-number, closed and already-enrolled leads.
+                        </p>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                     <Button size="icon-sm" variant="ghost" onClick={() => setSelected(new Set())} aria-label="Clear selection">
                       <X />
                     </Button>
@@ -569,6 +650,8 @@ export function Dashboard({
             replaceLead(lead);
             bumpActivity(); // hours changes can move open call tasks
           }}
+          cadences={cadences}
+          onCadenceChanged={onCadenceChanged}
         />
       )}
     </div>

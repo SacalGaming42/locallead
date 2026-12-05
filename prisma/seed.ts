@@ -1,12 +1,15 @@
 /**
  * Seeds 25 realistic MOCK local businesses in Bucharest across 4 categories.
  * All names, addresses, phone numbers and URLs are fictional test data.
- * Idempotent: wipes the Lead table, then inserts.
+ * Idempotent: wipes leads, calls, tasks and cadences, then inserts.
  */
 import { PrismaClient, type CallOutcome, type CrmStatus, type WebsiteStatus } from "@prisma/client";
 import { computeOpportunityScore } from "../lib/scoring";
 import { normalizePhone } from "../lib/phone";
 import { serializeHours, type Range, type WeeklyHours } from "../lib/hours";
+import { prisma as appDb } from "../lib/db";
+import { logCall } from "../lib/activity";
+import { createCadence, enrolLeads, updateEnrollments } from "../lib/cadences";
 
 const prisma = new PrismaClient();
 
@@ -404,6 +407,7 @@ async function main() {
     };
   });
 
+  await prisma.cadence.deleteMany(); // steps + enrollments cascade
   await prisma.task.deleteMany();
   await prisma.activity.deleteMany();
   const deleted = await prisma.lead.deleteMany();
@@ -462,8 +466,46 @@ async function main() {
   if (warm) taskData.push({ leadId: warm.id, type: "ACTION", priority: "MEDIUM", dueAt: at(3 * 24 * hour), note: "Send a one-page website mock-up" });
   const tasks = await prisma.task.createMany({ data: taskData });
 
+  // cadences: two example cadences, run through the real engine so their tasks and stats are consistent
+  const noSite = await createCadence({
+    name: "No-website 4-touch",
+    description: "Leads with no website: three calls and a drop-by over about a week and a half.",
+    steps: [
+      {
+        type: "CALL",
+        delayMinutes: 0,
+        priority: "HIGH",
+        note: "First call: pitch the free demo",
+        script:
+          "Hi, is this {businessName}? I saw your {reviewCount} reviews on Google for {categoryPhrase} in {area}, and there's no website on the listing. I put together a free one-page demo for you. Can I send it over on WhatsApp?",
+      },
+      { type: "CALL", delayMinutes: 2 * 1440, priority: "MEDIUM", note: "Second try, different time of day", script: null },
+      { type: "ACTION", delayMinutes: 2 * 1440, priority: "MEDIUM", note: "Drop by or send a WhatsApp with a mock-up", script: null },
+      { type: "CALL", delayMinutes: 3 * 1440, priority: "MEDIUM", note: "Last call: ask if the mock-up landed", script: null },
+    ],
+  });
+  const social = await createCadence({
+    name: "Social-only nurture",
+    description: "Facebook / Instagram-only businesses: show what a real site adds.",
+    steps: [
+      { type: "CALL", delayMinutes: 0, priority: "MEDIUM", note: "Intro call", script: null },
+      { type: "ACTION", delayMinutes: 1440, priority: "LOW", note: "Send a before/after of their page as a site", script: null },
+      { type: "CALL", delayMinutes: 3 * 1440, priority: "MEDIUM", note: "Follow-up on the before/after", script: null },
+    ],
+  });
+  const fresh = await prisma.lead.findMany({ where: { crmStatus: "NEW" }, orderBy: { opportunityScore: "desc" } });
+  const noSiteIds = fresh.filter((l) => l.websiteStatus === "NONE").slice(0, 4).map((l) => l.id);
+  const socialIds = fresh.filter((l) => l.websiteStatus === "SOCIAL_ONLY").slice(0, 2).map((l) => l.id);
+  const e1 = await enrolLeads(noSite.id, noSiteIds);
+  const e2 = await enrolLeads(social.id, socialIds);
+  // one lead already past step 1, one that said yes, one paused
+  if (noSiteIds[0]) await logCall({ leadId: noSiteIds[0], outcome: "NO_ANSWER", durationSec: 20 });
+  if (noSiteIds[1]) await logCall({ leadId: noSiteIds[1], outcome: "INTERESTED", durationSec: 210 });
+  const pause = socialIds[1] ? await prisma.enrollment.findFirst({ where: { leadId: socialIds[1] } }) : null;
+  if (pause) await updateEnrollments([pause.id], "pause");
+
   console.log(
-    `Seed complete: removed ${deleted.count}, inserted ${created.count} leads, ${calls} logged calls and ${tasks.count} tasks.`,
+    `Seed complete: removed ${deleted.count}, inserted ${created.count} leads, ${calls} logged calls, ${tasks.count} tasks and 2 cadences (${e1.enrolled + e2.enrolled} leads enrolled).`,
   );
 }
 
@@ -472,4 +514,4 @@ main()
     console.error(e);
     process.exit(1);
   })
-  .finally(() => prisma.$disconnect());
+  .finally(() => Promise.all([prisma.$disconnect(), appDb.$disconnect()]));

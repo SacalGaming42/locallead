@@ -20,7 +20,7 @@ const COLUMNS: Column[] = [
   { key: "websiteStatus", label: "Website", className: "w-[108px]" },
   { key: "rating", label: "Rating", className: "w-[104px]" },
   { key: "opportunityScore", label: "Score", className: "w-[68px]" },
-  { key: "phone", label: "Phone", className: "w-[140px]" },
+  { key: "phone", label: "Phone", className: "w-[156px]" },
   { key: "crmStatus", label: "Status", className: "w-[164px]" },
   { key: "lastContactedAt", label: "Last touch", className: "w-[96px]", align: "right" },
 ];
@@ -165,8 +165,12 @@ export function LeadsTable({
                 <td className="px-2">
                   <ScorePill score={l.opportunityScore} />
                 </td>
-                <td className="px-2 font-mono text-xs" onClick={stop}>
+                <td className="px-2 font-mono text-xs whitespace-nowrap" onClick={stop}>
                   <span className="flex items-center gap-1.5">
+                    {/* fixed slot so numbers line up whether or not hours are known */}
+                    <span className="flex w-1.5 shrink-0 justify-center">
+                      <OpenDot info={hours?.get(l.id)} />
+                    </span>
                     {l.phone && l.doNotCall ? (
                       <span className="text-rose-600 line-through decoration-rose-400 dark:text-rose-400" title="Do not call">
                         {formatPhone(l.phone)}
@@ -183,9 +187,8 @@ export function LeadsTable({
                         {formatPhone(l.phone)}
                       </a>
                     ) : (
-                      <span className="text-muted-foreground">No phone</span>
+                      <span className="font-sans text-muted-foreground">No phone</span>
                     )}
-                    <OpenDot info={hours?.get(l.id)} />
                   </span>
                 </td>
                 <td className="px-2" onClick={stop}>

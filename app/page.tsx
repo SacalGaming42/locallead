@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { connection } from "next/server";
 import { prisma } from "@/lib/db";
 import { Dashboard } from "@/components/dashboard/dashboard";
+import { cadenceOptions } from "@/lib/cadences";
 import { activeProvider } from "@/lib/scraper";
 import { focusQueue } from "@/lib/tasks";
 
@@ -18,9 +19,10 @@ async function DashboardData({ searchParams }: { searchParams: SearchParams }) {
   // ?lead=<id> opens that lead's cockpit (links from Calls / Tasks); ?focus=1 works the due task queue
   const { lead, focus } = await searchParams;
   const now = requestTimestamp();
-  const [leads, queue] = await Promise.all([
+  const [leads, queue, cadences] = await Promise.all([
     prisma.lead.findMany({ orderBy: { opportunityScore: "desc" } }),
     focus === "1" ? focusQueue(now) : Promise.resolve(null),
+    cadenceOptions(),
   ]);
   return (
     <Dashboard
@@ -29,6 +31,7 @@ async function DashboardData({ searchParams }: { searchParams: SearchParams }) {
       provider={activeProvider()}
       initialActiveId={typeof lead === "string" ? lead : null}
       focus={queue ? queue.map((t) => ({ taskId: t.id, leadId: t.leadId })) : null}
+      cadences={cadences}
     />
   );
 }
