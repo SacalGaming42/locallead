@@ -421,9 +421,10 @@ function CadenceView({
                         {s.stats.open} open · {s.stats.done} done · {s.stats.skipped} skipped
                       </div>
                       {s.type === "CALL" && (
-                        <div>
-                          {s.stats.calls} call{s.stats.calls === 1 ? "" : "s"} · {s.stats.connects} connect{s.stats.connects === 1 ? "" : "s"}
-                          {s.stats.calls ? ` (${pct(s.stats.connects, s.stats.calls)})` : ""}
+                        <div title="Calls that completed this step, and where they led">
+                          {s.stats.calls} call{s.stats.calls === 1 ? "" : "s"} → {s.stats.connects} connect{s.stats.connects === 1 ? "" : "s"}
+                          {s.stats.calls ? ` (${pct(s.stats.connects, s.stats.calls)})` : ""} → {s.stats.conversations} conv. →{" "}
+                          {s.stats.interested} interested → {s.stats.meetings} meeting{s.stats.meetings === 1 ? "" : "s"}
                         </div>
                       )}
                     </div>

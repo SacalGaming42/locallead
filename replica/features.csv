@@ -1,5 +1,5 @@
 feature,area,priority,original,clone,notes
-Connect-rate and conversation-to-meeting funnel,analytics,must,yes,partial,Apollo metrics: calls -> connects -> conversations -> meetings | Phase 5
+Connect-rate and conversation-to-meeting funnel,analytics,must,yes,yes,Phase 9: Reports page funnel dials -> reached -> conversations -> interested -> meetings with % of previous
 Two-layer model: discovered records vs saved/worked leads,data model,must,yes,no,Our analog: scraped Places results (staging) vs Lead rows in CRM pipeline
 Dedupe on create (id > crm id > email > name+company),data quality,must,yes,yes,We dedupe by googleMapsUrl then phone; add name+address fallback | LocalLead: Maps URL > phone
 Click-to-call from any phone number,dialer,must,yes,yes,tel: link (phone/softphone) for v1; Twilio Voice for in-browser | LocalLead: tel: links + copy
@@ -44,9 +44,9 @@ Task focus mode (work queue one by one),tasks,must,yes,yes,"Phase 6: /?focus=1 d
 Create task from contact/deal/sequence,tasks,must,yes,yes,Phase 6: from the lead cockpit; Phase 8: cadence steps generate tasks
 AI lead scoring,ai,should,yes,no,We already compute opportunityScore rule-based
 AI assistant finds local businesses via Google Maps,ai,should,yes,no,Apollo added this Sept 2026; directly overlaps our core scraper
-Sequence analytics (per step funnel),analytics,should,yes,partial,"Phase 8: per step open / done / skipped, calls and connects; per cadence wins and exit reasons. Full funnel in Phase 9"
-Pre-built dashboards,analytics,should,yes,no,Dials / connects / interested / meetings per day
-Goals (e.g. 50 dials/day),analytics,should,yes,no,Single-user daily target bar
+Sequence analytics (per step funnel),analytics,should,yes,yes,"Phase 9: per step calls -> connects -> conversations -> interested -> meetings; cadence breakdown on Reports"
+Pre-built dashboards,analytics,should,yes,yes,Phase 9: Reports page with stat tiles and daily/weekly trend small multiples
+Goals (e.g. 50 dials/day),analytics,should,yes,yes,Phase 9: editable daily dials goal on Reports and Tasks (stored locally)
 Merge duplicates,data quality,should,yes,no,
 Data Health Center,data quality,should,yes,no,Our version: dead/changed websites
 Deals with stages,deals,should,yes,no,Website-build deals: Proposal / Demo / Won / Lost
@@ -205,6 +205,6 @@ Wrong-number disposition flags phone + last-verified date + re-check listing,dat
 Estimated Google cost preview before Places API scrape (no credits),discovery,should,no,no,fixes.md #4
 Keyboard for every cockpit action,UX,should,no,partial,fixes.md #5; J/K + disposition keys exist
 Server-side filtering + pagination (instant at 10k leads),performance,should,no,no,fixes.md #5
-Outcome funnel by category / area / website status,analytics,should,no,no,fixes.md #6
+Outcome funnel by category / area / website status,analytics,should,no,yes,Phase 9: breakdown by category / area / website / cadence / hour called
 Full export (CSV/JSON) + import back; data in your own SQLite file,import/export,should,no,partial,fixes.md #7; CSV export exists
 Do-not-call flag blocks future tasks and cadences,compliance,must,no,yes,fixes.md #8 | Phase 5 flag; Phase 6 skips open tasks + blocks new call tasks; Phase 8 ends cadences and blocks enrolment

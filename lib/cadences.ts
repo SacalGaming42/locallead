@@ -23,6 +23,7 @@ import type {
   Task,
 } from "@prisma/client";
 import { prisma } from "./db";
+import { isConnect, isConversation, isInterested, isMeeting } from "./funnel";
 import { snapCallTime } from "./hours";
 import { EXIT_OUTCOMES, EXIT_STATUSES, type EnrolSkip, type StepInput } from "./cadence-meta";
 
@@ -500,7 +501,18 @@ export async function cadenceOptions(): Promise<CadenceOption[]> {
   }));
 }
 
-export type StepStats = { tasks: number; done: number; skipped: number; open: number; calls: number; connects: number };
+export type StepStats = {
+  tasks: number;
+  done: number;
+  skipped: number;
+  open: number;
+  /** calls that settled this step's tasks, and what they led to (lib/funnel.ts definitions) */
+  calls: number;
+  connects: number;
+  conversations: number;
+  interested: number;
+  meetings: number;
+};
 export type EnrollmentRow = Enrollment & {
   lead: Pick<Lead, "id" | "businessName" | "category" | "city" | "neighborhood" | "phone" | "crmStatus" | "doNotCall">;
   openTask: Pick<Task, "id" | "type" | "dueAt"> | null;
@@ -542,8 +554,11 @@ export async function cadenceOverview(): Promise<CadenceDetail[]> {
   const activityIds = [...new Set(tasks.map((t) => t.completedByActivityId).filter((id): id is string => !!id))];
   const calls = new Map(
     (
-      await prisma.activity.findMany({ where: { id: { in: activityIds }, type: "CALL" }, select: { id: true, connected: true } })
-    ).map((a) => [a.id, a.connected]),
+      await prisma.activity.findMany({
+        where: { id: { in: activityIds }, type: "CALL" },
+        select: { id: true, connected: true, outcome: true, durationSec: true },
+      })
+    ).map((a) => [a.id, a]),
   );
 
   return cadences.map((c) => {
@@ -553,7 +568,7 @@ export async function cadenceOverview(): Promise<CadenceDetail[]> {
       ...c,
       steps: c.steps.map((s) => {
         const mine = tasks.filter((t) => t.cadenceStepId === s.id);
-        const viaCall = mine.filter((t) => t.completedByActivityId && calls.has(t.completedByActivityId));
+        const viaCall = mine.flatMap((t) => (t.completedByActivityId ? (calls.get(t.completedByActivityId) ?? []) : []));
         return {
           ...s,
           stats: {
@@ -562,7 +577,10 @@ export async function cadenceOverview(): Promise<CadenceDetail[]> {
             skipped: mine.filter((t) => t.status === "SKIPPED").length,
             open: mine.filter((t) => t.status === "SCHEDULED").length,
             calls: viaCall.length,
-            connects: viaCall.filter((t) => calls.get(t.completedByActivityId!)).length,
+            connects: viaCall.filter(isConnect).length,
+            conversations: viaCall.filter(isConversation).length,
+            interested: viaCall.filter(isInterested).length,
+            meetings: viaCall.filter(isMeeting).length,
           },
         };
       }),

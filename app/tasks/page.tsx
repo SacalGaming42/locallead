@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { connection } from "next/server";
 import { TasksBoard } from "@/components/tasks/tasks-board";
+import { recentCallTimes } from "@/lib/reports";
 import { listTasks } from "@/lib/tasks";
 
 export const metadata = { title: "Tasks · LocalLead" };
@@ -12,8 +13,8 @@ function requestTimestamp() {
 async function TasksData() {
   await connection(); // read the DB at request time
   const now = requestTimestamp();
-  const tasks = await listTasks(now);
-  return <TasksBoard initialTasks={tasks} now={now} />;
+  const [tasks, callTimes] = await Promise.all([listTasks(now), recentCallTimes(now)]);
+  return <TasksBoard initialTasks={tasks} now={now} callTimes={callTimes} />;
 }
 
 function TasksSkeleton() {
