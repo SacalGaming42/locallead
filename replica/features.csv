@@ -35,13 +35,13 @@ Sequence schedule windows (per weekday ranges + timezone),sequences,must,yes,no,
 Finish on positive call outcome / meeting booked,sequences,must,no,no,Apollo docs centre on email; clone should auto-finish on Interested / Meeting booked dispositions
 Enrolment safety checks (already in another sequence / no phone / duplicates),sequences,must,yes,no,Apollo checks email; clone checks phone present and not DNC
 Sequence contact statuses (active/paused/finished/bounced/not sent),sequences,must,yes,no,"Bounced -> ""wrong number"" for us"
-Task queue page grouped by type,tasks,must,yes,no,
-Task types (call / email / action item / LinkedIn),tasks,must,yes,no,Drop LinkedIn
-Task priority and due date-time,tasks,must,yes,no,
-Task status (scheduled/completed/skipped),tasks,must,yes,no,
-Callback scheduling (task from disposition),tasks,must,yes,no,Callback later -> call task at chosen time; Apollo does this via follow-up task
-Task focus mode (work queue one by one),tasks,must,yes,no,Matches our J/K next-lead cockpit
-Create task from contact/deal/sequence,tasks,must,yes,no,
+Task queue page grouped by type,tasks,must,yes,yes,Phase 6: /tasks grouped by due (overdue/today/upcoming) with a type filter
+Task types (call / email / action item / LinkedIn),tasks,must,yes,partial,Phase 6: call + action item (no email/LinkedIn by design)
+Task priority and due date-time,tasks,must,yes,yes,Phase 6
+Task status (scheduled/completed/skipped),tasks,must,yes,yes,Phase 6
+Callback scheduling (task from disposition),tasks,must,yes,yes,Phase 6: CALLBACK outcome creates a HIGH call task
+Task focus mode (work queue one by one),tasks,must,yes,yes,"Phase 6: /?focus=1 drives the cockpit through due tasks, auto-advances"
+Create task from contact/deal/sequence,tasks,must,yes,partial,Phase 6: from the lead cockpit; sequences in Phase 8
 AI lead scoring,ai,should,yes,no,We already compute opportunityScore rule-based
 AI assistant finds local businesses via Google Maps,ai,should,yes,no,Apollo added this Sept 2026; directly overlaps our core scraper
 Sequence analytics (per step funnel),analytics,should,yes,no,Calls made / connects / interested per step
@@ -64,7 +64,7 @@ Reveal email button (credit),enrichment,should,yes,no,Our version: 'Find email' 
 Async enrichment with pending state,enrichment,should,yes,no,Website health checks and email scrapes run as background jobs
 Bulk enrichment,enrichment,should,yes,no,Re-check website status for selected leads
 CSV import with field mapping,import/export,should,yes,no,Bring in leads from other directories
-CSV export of calls/tasks,integrations,should,no,no,Apollo exports via API; our own CSV export is easy and useful
+CSV export of calls/tasks,integrations,should,no,partial,Calls CSV in Phase 5; tasks CSV not yet
 Lists hub,lists,should,yes,no,
 Meeting outcome tracking (attended/no-show),meetings,should,yes,no,Simple field on meeting record
 Home page with onboarding checklist and widgets,navigation,should,yes,no,Today view: calls due
@@ -85,8 +85,8 @@ Finish on reply,sequences,should,yes,no,Clone equivalent: finish on positive cal
 Exclude by contact/account stage,sequences,should,yes,no,Map to our crmStatus (e.g. never enrol NOT_INTERESTED)
 Bulk pause/resume/finish/remove contacts,sequences,should,yes,no,
 Review-based signals,signals,should,no,no,Not in Apollo: new reviews / rating drop / owner replies as 'hot' signal
-Task adherence (on time / late / overdue),tasks,should,yes,no,
-Bulk complete/skip/reschedule tasks,tasks,should,yes,no,
+Task adherence (on time / late / overdue),tasks,should,yes,yes,Phase 6: on time = done by end of due day
+Bulk complete/skip/reschedule tasks,tasks,should,yes,yes,Phase 6
 AI-generated sequence,ai,could,yes,no,Needs an LLM API; nice-to-have
 AI email writer / rephrase,ai,could,yes,no,Needs LLM API
 AI assistant chat,ai,could,yes,no,LLM API
@@ -143,7 +143,7 @@ Add contacts paused with auto-unpause date,sequences,could,yes,no,
 Custom stages editor,settings,could,yes,no,
 System activity / audit log,settings,could,yes,no,Simple activity table helps
 Custom AI signals / AI research columns,signals,could,yes,no,Optional local LLM prompt per row (e.g. summarize reviews)
-Task recommendations ranking,tasks,could,yes,no,Rank by opportunity score + overdue
+Task recommendations ranking,tasks,could,yes,partial,"Phase 6: queue order = overdue, priority, due, opportunity score"
 Workflow automation (trigger -> action),workflows,could,yes,no,A few hard-coded rules are enough at first
 Scheduled AI agents (lead discovery / sequence creation / optimisation),ai,skip,yes,no,Pro/Org only; Slack-based approval
 Plan gating and upsell,billing,skip,yes,no,
@@ -198,7 +198,7 @@ Website status classification (none / social-only / broken / no-SSL),qualificati
 Opportunity score from reviews + website gap,qualification,must,no,yes,
 Pitch script generated from the lead's actual website gap,cockpit,must,no,yes,
 Phone-first cadence: call/action steps feed one task queue,sequences,must,no,no,fixes.md #1
-Callback later creates a dated call task,tasks,must,no,no,fixes.md #1
+Callback later creates a dated call task,tasks,must,no,yes,fixes.md #1 | Phase 6
 Open-now filter from Google opening hours,dialer,must,no,no,fixes.md #2
 Callbacks and cadence steps only inside opening hours,tasks,should,no,no,fixes.md #2
 Wrong-number disposition flags phone + last-verified date + re-check listing,data quality,must,no,partial,fixes.md #3 | Phase 5
@@ -207,4 +207,4 @@ Keyboard for every cockpit action,UX,should,no,partial,fixes.md #5; J/K + dispos
 Server-side filtering + pagination (instant at 10k leads),performance,should,no,no,fixes.md #5
 Outcome funnel by category / area / website status,analytics,should,no,no,fixes.md #6
 Full export (CSV/JSON) + import back; data in your own SQLite file,import/export,should,no,partial,fixes.md #7; CSV export exists
-Do-not-call flag blocks future tasks and cadences,compliance,must,no,partial,fixes.md #8 | Phase 5
+Do-not-call flag blocks future tasks and cadences,compliance,must,no,partial,fixes.md #8 | Phase 5 flag; Phase 6 skips open tasks + blocks new call tasks; cadences Phase 8

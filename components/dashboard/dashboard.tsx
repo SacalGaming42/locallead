@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { CallOutcome, CrmStatus, Lead } from "@prisma/client";
-import { Download, ListPlus, Search, X } from "lucide-react";
+import Link from "next/link";
+import type { CallOutcome, CrmStatus, Lead, Task } from "@prisma/client";
+import { Crosshair, Download, ListPlus, Search, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,6 +55,8 @@ function downloadCsv(leads: Lead[]) {
 }
 
 export type CallTimer = { startedAt: number | null; stoppedSec: number | null };
+/** one due task in the focus queue (from lib/tasks focusQueue, in work order) */
+export type FocusItem = { taskId: string; leadId: string };
 const IDLE_TIMER: CallTimer = { startedAt: null, stoppedSec: null };
 
 export function Dashboard({
@@ -61,12 +64,24 @@ export function Dashboard({
   now,
   provider,
   initialActiveId = null,
+  focus = null,
 }: {
   initialLeads: Lead[];
   now: number;
   provider: ProviderId;
   initialActiveId?: string | null;
+  /** focus mode (/?focus=1): work the due task queue lead by lead */
+  focus?: FocusItem[] | null;
 }) {
+  // ── Focus mode: lead order + which of their queued tasks are still open ──
+  const focusLeadIds = useMemo(() => (focus ? [...new Set(focus.map((f) => f.leadId))] : null), [focus]);
+  const focusTasksByLead = useMemo(() => {
+    const m = new Map<string, Set<string>>();
+    for (const f of focus ?? []) m.set(f.leadId, (m.get(f.leadId) ?? new Set<string>()).add(f.taskId));
+    return m;
+  }, [focus]);
+  const [focusDone, setFocusDone] = useState<Set<string>>(new Set());
+
   const [leads, setLeads] = useState<Lead[]>(initialLeads);
   const [scraperOpen, setScraperOpen] = useState(false);
   const [recentIds, setRecentIds] = useState<Set<string>>(new Set());
@@ -74,9 +89,11 @@ export function Dashboard({
   const [tab, setTab] = useState<StatusTab>("all");
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [activeId, setActiveIdRaw] = useState<string | null>(
-    initialActiveId && initialLeads.some((l) => l.id === initialActiveId) ? initialActiveId : null,
-  );
+  const [activeId, setActiveIdRaw] = useState<string | null>(() => {
+    if (initialActiveId && initialLeads.some((l) => l.id === initialActiveId)) return initialActiveId;
+    // focus mode opens the first due lead
+    return focusLeadIds?.find((id) => initialLeads.some((l) => l.id === id)) ?? null;
+  });
   const [timer, setTimer] = useState<CallTimer>(IDLE_TIMER);
   const [pickerPresets, setPickerPresets] = useState<{ label: string; at: Date }[] | null>(null);
   const [activityKey, setActivityKey] = useState(0);
@@ -93,7 +110,14 @@ export function Dashboard({
   // ── Derived data (all client-side, instant) ────────────────────
   const options = useMemo(() => facetOptions(leads), [leads]);
   const counts = useMemo(() => facetCounts(leads, filters, tab), [leads, filters, tab]);
-  const rows = useMemo(() => sortLeads(applyFilters(leads, filters, tab), sort), [leads, filters, tab, sort]);
+  const rows = useMemo(() => {
+    if (focusLeadIds) {
+      // focus mode ignores filters: the queue order is the work order
+      const byId = new Map(leads.map((l) => [l.id, l]));
+      return focusLeadIds.map((id) => byId.get(id)).filter((l): l is Lead => !!l);
+    }
+    return sortLeads(applyFilters(leads, filters, tab), sort);
+  }, [leads, filters, tab, sort, focusLeadIds]);
 
   const activeLead = activeId ? (leads.find((l) => l.id === activeId) ?? null) : null;
   const activeIndex = activeId ? rows.findIndex((r) => r.id === activeId) : -1;
@@ -162,15 +186,19 @@ export function Dashboard({
       );
       setPickerPresets(null);
       try {
-        const { lead, activity } = await logCallOutcome(id, outcome, {
+        const { lead, activity, tasksSettled, taskCreated } = await logCallOutcome(id, outcome, {
           durationSec,
           callbackAt: callbackAt ? callbackAt.toISOString() : null,
         });
         replaceLead(lead);
         setTimer(IDLE_TIMER);
         bumpActivity();
+        const parts = [def.status ? `Status → ${CRM_LABELS[def.status]}` : "Phone marked as wrong"];
+        if (taskCreated) parts.push("callback task scheduled");
+        else if (tasksSettled > 0)
+          parts.push(`${tasksSettled} task${tasksSettled === 1 ? "" : "s"} ${outcome === "DO_NOT_CALL" ? "skipped" : "done"}`);
         toast.success(`Logged: ${def.short}`, {
-          description: def.status ? `Status → ${CRM_LABELS[def.status]}` : "Phone marked as wrong",
+          description: parts.join(" · "),
           action: { label: "Undo", onClick: () => undo(activity.id) },
         });
       } catch {
@@ -211,8 +239,10 @@ export function Dashboard({
     const before = leads;
     setLeads((prev) => prev.map((l) => (selected.has(l.id) ? { ...l, crmStatus: "QUEUED" } : l)));
     try {
-      const n = await queueLeads(ids);
-      toast.success(`${n} lead${n === 1 ? "" : "s"} added to call queue`);
+      const { queued: n, tasks } = await queueLeads(ids);
+      toast.success(`${n} lead${n === 1 ? "" : "s"} added to call queue`, {
+        description: tasks > 0 ? `${tasks} call task${tasks === 1 ? "" : "s"} due now on the Tasks page` : undefined,
+      });
       setSelected(new Set());
     } catch {
       setLeads(before);
@@ -275,6 +305,33 @@ export function Dashboard({
     [rows, activeIndex, setActiveId],
   );
 
+  // Focus mode: when the active lead's queued tasks are all settled (call logged, task done/skipped),
+  // mark it done and move to the next lead that still has work. Undo reopens tasks → back to not done.
+  const onTasksLoaded = useCallback(
+    (leadId: string, open: Task[]) => {
+      const queued = focusTasksByLead.get(leadId);
+      if (!focusLeadIds || !queued) return;
+      const remaining = open.some((t) => queued.has(t.id));
+      if (remaining) {
+        if (focusDone.has(leadId)) setFocusDone((prev) => new Set([...prev].filter((id) => id !== leadId)));
+        return;
+      }
+      if (focusDone.has(leadId)) return; // already counted (e.g. navigated back with K)
+      const done = new Set(focusDone).add(leadId);
+      setFocusDone(done);
+      if (leadId !== activeId) return;
+      const at = focusLeadIds.indexOf(leadId);
+      const order = [...focusLeadIds.slice(at + 1), ...focusLeadIds.slice(0, at)];
+      const next = order.find((id) => !done.has(id) && rows.some((r) => r.id === id));
+      if (next) setActiveId(next);
+      else {
+        setActiveId(null);
+        toast.success("Focus queue cleared", { description: "Every task due today is done." });
+      }
+    },
+    [focusLeadIds, focusTasksByLead, focusDone, activeId, rows, setActiveId],
+  );
+
   // ── Keyboard: J/K next/prev, 1–8 outcomes, T timer, Esc close ──
   useEffect(() => {
     if (!activeId) return;
@@ -328,80 +385,99 @@ export function Dashboard({
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <TopBar meta={`${leads.length} leads in database`} onFindLeads={() => setScraperOpen(true)} />
+      <TopBar
+        active={focusLeadIds ? "tasks" : "prospects"}
+        meta={focusLeadIds ? "Focus mode" : `${leads.length} leads in database`}
+        onFindLeads={focusLeadIds ? undefined : () => setScraperOpen(true)}
+      />
       <ScraperDialog open={scraperOpen} onOpenChange={setScraperOpen} provider={provider} onComplete={onScrapeComplete} />
 
       <div className="flex min-h-0 flex-1">
-        <FilterRail
-          filters={filters}
-          onChange={setFilters}
-          onReset={() => setFilters(DEFAULT_FILTERS)}
-          isDefault={isDefault}
-          options={options}
-          counts={counts}
-        />
+        {!focusLeadIds && (
+          <FilterRail
+            filters={filters}
+            onChange={setFilters}
+            onReset={() => setFilters(DEFAULT_FILTERS)}
+            isDefault={isDefault}
+            options={options}
+            counts={counts}
+          />
+        )}
 
         <main className="flex min-w-0 flex-1 flex-col">
-          {/* Status tabs */}
-          <nav className="flex h-10 shrink-0 items-end gap-5 border-b border-border px-4" aria-label="CRM status">
-            {STATUS_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setTab(t.id)}
-                aria-current={tab === t.id ? "page" : undefined}
-                className={cn(
-                  "-mb-px flex h-10 items-center gap-1.5 border-b-2 border-transparent text-[13px] text-muted-foreground transition-colors hover:text-foreground",
-                  tab === t.id && "border-blue-600 font-medium text-foreground",
-                )}
-              >
-                {t.label}
-                <span
-                  className={cn(
-                    "rounded-full bg-muted px-1.5 py-px text-[11px] tabular-nums",
-                    tab === t.id && "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
-                  )}
-                >
-                  {counts.tabs[t.id]}
-                </span>
-              </button>
-            ))}
-          </nav>
+          {focusLeadIds ? (
+            <FocusBanner
+              done={focusDone.size}
+              total={focusLeadIds.length}
+              onResume={() => {
+                const next = rows.find((r) => !focusDone.has(r.id));
+                if (next) setActiveId(next.id);
+              }}
+            />
+          ) : (
+            <>
+              {/* Status tabs */}
+              <nav className="flex h-10 shrink-0 items-end gap-5 border-b border-border px-4" aria-label="CRM status">
+                {STATUS_TABS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTab(t.id)}
+                    aria-current={tab === t.id ? "page" : undefined}
+                    className={cn(
+                      "-mb-px flex h-10 items-center gap-1.5 border-b-2 border-transparent text-[13px] text-muted-foreground transition-colors hover:text-foreground",
+                      tab === t.id && "border-blue-600 font-medium text-foreground",
+                    )}
+                  >
+                    {t.label}
+                    <span
+                      className={cn(
+                        "rounded-full bg-muted px-1.5 py-px text-[11px] tabular-nums",
+                        tab === t.id && "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300",
+                      )}
+                    >
+                      {counts.tabs[t.id]}
+                    </span>
+                  </button>
+                ))}
+              </nav>
 
-          {/* Toolbar / bulk bar */}
-          <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-            <div className="relative w-72">
-              <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={filters.search}
-                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
-                placeholder="Search name, phone, address…"
-                className="h-7 pl-7 text-[13px]"
-                aria-label="Search leads"
-              />
-            </div>
+              {/* Toolbar / bulk bar */}
+              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+                <div className="relative w-72">
+                  <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={filters.search}
+                    onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+                    placeholder="Search name, phone, address…"
+                    className="h-7 pl-7 text-[13px]"
+                    aria-label="Search leads"
+                  />
+                </div>
 
-            {selected.size > 0 ? (
-              <div className="flex items-center gap-2 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
-                <span className="font-medium text-blue-800 tabular-nums dark:text-blue-200">{selected.size} selected</span>
-                <Button size="sm" onClick={queueSelected} className="bg-blue-600 text-white hover:bg-blue-700">
-                  <ListPlus /> Add to call queue
-                </Button>
-                <Button size="icon-sm" variant="ghost" onClick={() => setSelected(new Set())} aria-label="Clear selection">
-                  <X />
-                </Button>
+                {selected.size > 0 ? (
+                  <div className="flex items-center gap-2 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
+                    <span className="font-medium text-blue-800 tabular-nums dark:text-blue-200">{selected.size} selected</span>
+                    <Button size="sm" onClick={queueSelected} className="bg-blue-600 text-white hover:bg-blue-700">
+                      <ListPlus /> Add to call queue
+                    </Button>
+                    <Button size="icon-sm" variant="ghost" onClick={() => setSelected(new Set())} aria-label="Clear selection">
+                      <X />
+                    </Button>
+                  </div>
+                ) : null}
+
+                <div className="ml-auto flex items-center gap-3">
+                  <span className="text-xs text-muted-foreground tabular-nums">
+                    {rows.length} of {leads.length} leads
+                  </span>
+                  <Button variant="outline" size="default" onClick={exportCsv} disabled={rows.length === 0 && selected.size === 0}>
+                    <Download /> Export CSV{selected.size > 0 ? ` (${selected.size})` : ""}
+                  </Button>
+                </div>
               </div>
-            ) : null}
-
-            <div className="ml-auto flex items-center gap-3">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {rows.length} of {leads.length} leads
-              </span>
-              <Button variant="outline" size="default" onClick={exportCsv} disabled={rows.length === 0 && selected.size === 0}>
-                <Download /> Export CSV{selected.size > 0 ? ` (${selected.size})` : ""}
-              </Button>
-            </div>
-          </div>
+            </>
+          )}
 
           <LeadsTable
             rows={rows}
@@ -412,23 +488,33 @@ export function Dashboard({
             onToggleAll={toggleAll}
             activeId={activeId}
             recentIds={recentIds}
+            dimIds={focusLeadIds ? focusDone : undefined}
             onOpen={setActiveId}
             onStatusChange={changeStatus}
             now={now}
             emptyState={
-              <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground">
-                No leads match these filters.
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setFilters(DEFAULT_FILTERS);
-                    setTab("all");
-                  }}
-                >
-                  Reset filters
-                </Button>
-              </div>
+              focusLeadIds ? (
+                <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground">
+                  Nothing due today. Schedule callbacks from the cockpit, or queue leads.
+                  <Button asChild variant="outline" size="sm">
+                    <Link href="/tasks">Back to Tasks</Link>
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground">
+                  No leads match these filters.
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setFilters(DEFAULT_FILTERS);
+                      setTab("all");
+                    }}
+                  >
+                    Reset filters
+                  </Button>
+                </div>
+              )
             }
           />
         </main>
@@ -455,8 +541,51 @@ export function Dashboard({
           onRemoveActivity={undo}
           onClearDnc={() => flag(activeLead.id, () => clearDoNotCall(activeLead.id), "Do-not-call cleared")}
           onPhoneOk={() => flag(activeLead.id, () => markPhoneOk(activeLead.id), "Phone marked OK")}
+          focus={!!focusLeadIds && activeIndex >= 0}
+          onTasksLoaded={onTasksLoaded}
         />
       )}
+    </div>
+  );
+}
+
+function FocusBanner({ done, total, onResume }: { done: number; total: number; onResume: () => void }) {
+  const pct = total ? Math.round((done / total) * 100) : 0;
+  return (
+    <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-blue-50/60 px-4 dark:bg-blue-500/10">
+      <Crosshair className="size-4 text-blue-600" />
+      <div className="flex flex-col">
+        <span className="text-[13px] font-medium">Focus mode</span>
+        <span className="text-[11px] text-muted-foreground tabular-nums">
+          {total === 0
+            ? "No tasks due today"
+            : done >= total
+              ? `All ${total} leads done`
+              : `${done} of ${total} leads done · log an outcome to move on`}
+        </span>
+      </div>
+      <div
+        className="h-1.5 w-48 overflow-hidden rounded-full bg-blue-100 dark:bg-blue-500/20"
+        role="progressbar"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label="Focus queue progress"
+      >
+        <div className="h-full rounded-full bg-blue-600 transition-[width]" style={{ width: `${pct}%` }} />
+      </div>
+      <div className="ml-auto flex items-center gap-2">
+        {done < total && (
+          <Button size="sm" variant="outline" onClick={onResume}>
+            Resume
+          </Button>
+        )}
+        <Button asChild size="sm" variant="ghost">
+          <Link href="/tasks">
+            <X /> Exit focus
+          </Link>
+        </Button>
+      </div>
     </div>
   );
 }

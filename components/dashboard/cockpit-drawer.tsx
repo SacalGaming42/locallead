@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import type { Activity, CallOutcome, CrmStatus, Lead } from "@prisma/client";
+import type { Activity, CallOutcome, CrmStatus, Lead, Task } from "@prisma/client";
 import {
   Ban,
   CalendarClock,
@@ -41,6 +41,7 @@ import { buildScript, qualificationHeadline, scriptToText } from "@/lib/pitch";
 import { scoreReasons } from "@/lib/scoring";
 import { Kbd, RatingCell, ScorePill, WebsiteBadge } from "./badges";
 import type { CallTimer } from "./dashboard";
+import { LeadTasks } from "./lead-tasks";
 import { StatusSelect } from "./status-select";
 
 type Props = {
@@ -63,6 +64,9 @@ type Props = {
   onRemoveActivity: (activityId: string) => void;
   onClearDnc: () => void;
   onPhoneOk: () => void;
+  /** focus mode: the drawer is working through the task queue */
+  focus?: boolean;
+  onTasksLoaded?: (leadId: string, tasks: Task[]) => void;
 };
 
 async function copy(text: string, what: string) {
@@ -334,6 +338,8 @@ export function CockpitDrawer({
   onRemoveActivity,
   onClearDnc,
   onPhoneOk,
+  focus = false,
+  onTasksLoaded,
 }: Props) {
   const script = useMemo(() => buildScript(lead), [lead]);
   const reasons = useMemo(() => scoreReasons(lead), [lead]);
@@ -371,7 +377,12 @@ export function CockpitDrawer({
             </TooltipContent>
           </Tooltip>
           <span className="ml-1 text-xs text-muted-foreground tabular-nums">
-            {position ? `${position.index + 1} of ${position.total}` : "Not in current view"}
+            {focus && (
+              <span className="mr-1.5 rounded bg-blue-100 px-1.5 py-px text-[11px] font-medium text-blue-800 dark:bg-blue-500/20 dark:text-blue-200">
+                Focus
+              </span>
+            )}
+            {position ? `${position.index + 1} of ${position.total}${focus ? " due" : ""}` : "Not in current view"}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -471,6 +482,11 @@ export function CockpitDrawer({
             </div>
           )}
         </header>
+
+        {/* Tasks */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadTasks leadId={lead.id} refreshKey={activityKey} doNotCall={lead.doNotCall} onLoaded={onTasksLoaded} />
+        </section>
 
         {/* Qualification snapshot */}
         <section className="border-b border-border px-5 py-4">
