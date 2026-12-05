@@ -49,10 +49,10 @@ Pre-built dashboards,analytics,should,yes,yes,Phase 9: Reports page with stat ti
 Goals (e.g. 50 dials/day),analytics,should,yes,yes,Phase 9: editable daily dials goal on Reports and Tasks (stored locally)
 Merge duplicates,data quality,should,yes,no,
 Data Health Center,data quality,should,yes,no,Our version: dead/changed websites
-Deals with stages,deals,should,yes,no,Website-build deals: Proposal / Demo / Won / Lost
-Kanban board with drag,deals,should,yes,no,
-Deal amount / close date / probability / forecast category,deals,should,yes,no,Drop forecast category
-Won / lost reasons,deals,should,yes,no,
+Deals with stages,deals,should,yes,yes,Phase 11: website-build deals Demo / Proposal sent / Negotiation / Won / Lost; create from the cockpit or the Deals page
+Kanban board with drag,deals,should,yes,yes,Phase 11: Deals board (drag between stages; Move to menu for keyboard) + table view; column count and value
+Deal amount / close date / probability / forecast category,deals,should,yes,yes,Drop forecast category | Phase 11: amount (EUR) / expected close / win chance (stage default or own) / next step; weighted pipeline
+Won / lost reasons,deals,should,yes,yes,Phase 11: reason picker on close (required for lost) + note; lost reasons chart on Reports
 In-browser dialer widget,dialer,should,yes,no,Needs Twilio Voice (or similar) + paid number
 Call purposes (team-configurable),dialer,should,yes,no,Simple list
 Call sentiment (positive/neutral/negative),dialer,should,yes,no,Derive from disposition

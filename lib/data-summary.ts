@@ -7,7 +7,7 @@ import { activeProvider, type ProviderId } from "./scraper";
 import type { MonthUsage } from "./places-cost";
 
 export type DataSummary = {
-  counts: { leads: number; calls: number; tasks: number; cadences: number; lists: number; views: number };
+  counts: { leads: number; calls: number; tasks: number; cadences: number; deals: number; lists: number; views: number };
   /** database file size in bytes */
   dbBytes: number;
   provider: ProviderId;
@@ -15,11 +15,12 @@ export type DataSummary = {
 };
 
 export async function dataSummary(): Promise<DataSummary> {
-  const [leads, calls, tasks, cadences, lists, views, pages, usage] = await Promise.all([
+  const [leads, calls, tasks, cadences, deals, lists, views, pages, usage] = await Promise.all([
     prisma.lead.count(),
     prisma.activity.count({ where: { type: "CALL" } }),
     prisma.task.count(),
     prisma.cadence.count(),
+    prisma.deal.count(),
     prisma.leadList.count(),
     prisma.savedView.count(),
     prisma.$queryRawUnsafe<{ size: bigint | number }[]>(
@@ -28,7 +29,7 @@ export async function dataSummary(): Promise<DataSummary> {
     monthUsage(),
   ]);
   return {
-    counts: { leads, calls, tasks, cadences, lists, views },
+    counts: { leads, calls, tasks, cadences, deals, lists, views },
     dbBytes: Number(pages[0]?.size ?? 0),
     provider: activeProvider(),
     usage,

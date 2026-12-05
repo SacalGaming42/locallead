@@ -3,7 +3,7 @@
  *
  * Import merges into the current database and never overwrites:
  *  - leads match on googleMapsUrl. A lead that is already here keeps its own status, notes and
- *    history; the backup's calls, tasks and cadence enrolments for it are skipped (two histories
+ *    history; the backup's calls, tasks, cadence enrolments and deals for it are skipped (two histories
  *    can't be merged without breaking the one-open-step-per-enrolment rule). It can still join lists.
  *  - everything else matches on id (lists and views also on name) and is only added when missing.
  * Importing the same file twice adds nothing the second time. A dry run reports the same counts
@@ -16,6 +16,7 @@ import {
   CadenceStepType,
   CallOutcome,
   CrmStatus,
+  DealStage,
   EnrollmentExit,
   EnrollmentStatus,
   HoursSource,
@@ -43,6 +44,7 @@ const TABLES = [
   "listItems",
   "savedViews",
   "apiUsage",
+  "deals",
 ] as const;
 export type Table = (typeof TABLES)[number];
 
@@ -55,7 +57,7 @@ export type Backup = {
 };
 
 export async function exportBackup(): Promise<Backup> {
-  const [leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage] =
+  const [leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage, deals] =
     await Promise.all([
       prisma.lead.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.activity.findMany({ orderBy: { createdAt: "asc" } }),
@@ -67,8 +69,9 @@ export async function exportBackup(): Promise<Backup> {
       prisma.leadListItem.findMany({ orderBy: { addedAt: "asc" } }),
       prisma.savedView.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.apiUsage.findMany({ orderBy: { createdAt: "asc" } }),
+      prisma.deal.findMany({ orderBy: { createdAt: "asc" } }),
     ]);
-  const data = { leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage };
+  const data = { leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage, deals };
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -198,11 +201,29 @@ const SPECS: Record<Table, Spec> = {
   listItems: { listId: id, leadId: id, addedAt: date },
   savedViews: { id, name: str(200), state: str(50_000), isDefault: bool, createdAt: date, updatedAt: date },
   apiUsage: { id, sku: str(100), createdAt: date },
+  deals: {
+    id,
+    leadId: id,
+    name: str(200),
+    amount: int,
+    stage: oneOf(DealStage),
+    probability: opt(int),
+    closeDate: opt(date),
+    closedAt: opt(date),
+    closeReason: opt(str(40)),
+    closeNote: opt(str(2_000)),
+    nextStep: opt(str(2_000)),
+    notes: opt(str(10_000)),
+    stageChangedAt: date,
+    createdAt: date,
+    updatedAt: date,
+  },
 };
 
 /** Fields added in later versions may be missing from older backups: these defaults fill them. */
 const DEFAULTS: Partial<Record<Table, Record<string, unknown>>> = {
   leads: { phoneStatus: "UNVERIFIED", doNotCall: false, reviewCount: 0, opportunityScore: 0, crmStatus: "NEW" },
+  deals: { amount: 0, stage: "DEMO" },
 };
 
 function parseRecords(table: Table, raw: unknown): Record<string, unknown>[] {
@@ -212,7 +233,8 @@ function parseRecords(table: Table, raw: unknown): Record<string, unknown>[] {
   const now = new Date().toISOString();
   return raw.map((r, i) => {
     if (!r || typeof r !== "object") throw new BackupError(`${table}[${i}]: expected an object`);
-    const src = { createdAt: now, updatedAt: now, ...DEFAULTS[table], ...(r as Record<string, unknown>) };
+    const src: Record<string, unknown> = { createdAt: now, updatedAt: now, ...DEFAULTS[table], ...(r as Record<string, unknown>) };
+    if (table === "deals") src.stageChangedAt ??= src.createdAt;
     return Object.fromEntries(Object.entries(spec).map(([k, f]) => [k, f(src[k as keyof typeof src], `${table}[${i}].${k}`)]));
   });
 }
@@ -248,7 +270,7 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
   const added = zero();
   const skipped = zero();
 
-  const [leads, activities, cadences, steps, enrollments, tasks, lists, items, views, usage] = await Promise.all([
+  const [leads, activities, cadences, steps, enrollments, tasks, lists, items, views, usage, deals] = await Promise.all([
     prisma.lead.findMany({ select: { id: true, googleMapsUrl: true } }),
     prisma.activity.findMany({ select: { id: true } }),
     prisma.cadence.findMany({ select: { id: true } }),
@@ -259,6 +281,7 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
     prisma.leadListItem.findMany({ select: { listId: true, leadId: true } }),
     prisma.savedView.findMany({ select: { id: true, name: true, isDefault: true } }),
     prisma.apiUsage.findMany({ select: { id: true } }),
+    prisma.deal.findMany({ select: { id: true } }),
   ]);
   const ids = (xs: { id: string }[]) => new Set(xs.map((x) => x.id));
 
@@ -399,6 +422,8 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
     return keep;
   });
 
+  const dealRows = forNewLeads("deals", file.deals, ids(deals));
+
   if (!opts.dryRun) {
     // parents before children; chunks keep each statement under SQLite's bound-parameter limit
     const chunked = async <T,>(rows: Row[], write: (chunk: T[]) => Promise<unknown>) => {
@@ -416,6 +441,7 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
         await chunked<Prisma.LeadListItemCreateManyInput>(itemRows, (d) => tx.leadListItem.createMany({ data: d }));
         await chunked<Prisma.SavedViewCreateManyInput>(viewRows, (d) => tx.savedView.createMany({ data: d }));
         await chunked<Prisma.ApiUsageCreateManyInput>(usageRows, (d) => tx.apiUsage.createMany({ data: d }));
+        await chunked<Prisma.DealCreateManyInput>(dealRows, (d) => tx.deal.createMany({ data: d }));
       },
       { timeout: 120_000, maxWait: 10_000 },
     );

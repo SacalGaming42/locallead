@@ -3,6 +3,7 @@
  * Each call is tagged with the cadence the lead was in at the time (enrolled before it, not yet finished).
  */
 import { prisma } from "./db";
+import type { PipelineDeal } from "./deal-meta";
 import type { FunnelCall, FunnelLead } from "./funnel";
 import { areaLabel } from "./leads";
 
@@ -10,13 +11,14 @@ export type ReportData = {
   calls: FunnelCall[];
   leads: FunnelLead[];
   cadences: { id: string; name: string }[];
+  deals: PipelineDeal[];
 };
 
 /** Upper bound on calls loaded; far beyond what one person dials, keeps the page bounded. */
 const MAX_CALLS = 50_000;
 
 export async function reportData(): Promise<ReportData> {
-  const [calls, leads, enrollments, cadences] = await Promise.all([
+  const [calls, leads, enrollments, cadences, deals] = await Promise.all([
     prisma.activity.findMany({
       where: { type: "CALL" },
       orderBy: { createdAt: "asc" },
@@ -29,6 +31,9 @@ export async function reportData(): Promise<ReportData> {
       orderBy: { enrolledAt: "desc" },
     }),
     prisma.cadence.findMany({ select: { id: true, name: true } }),
+    prisma.deal.findMany({
+      select: { id: true, stage: true, amount: true, probability: true, closeReason: true, createdAt: true, closedAt: true },
+    }),
   ]);
 
   const byLead = new Map<string, typeof enrollments>();
@@ -53,6 +58,7 @@ export async function reportData(): Promise<ReportData> {
     }),
     leads: leads.map((l) => ({ id: l.id, category: l.category, area: areaLabel(l), websiteStatus: l.websiteStatus })),
     cadences,
+    deals,
   };
 }
 

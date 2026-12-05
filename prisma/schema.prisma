@@ -90,6 +90,15 @@ enum EnrollmentExit {
   MANUAL
 }
 
+/// Website-build deal stages. DEMO / PROPOSAL / NEGOTIATION are open; WON and LOST are closed (see lib/deal-meta.ts).
+enum DealStage {
+  DEMO
+  PROPOSAL
+  NEGOTIATION
+  WON
+  LOST
+}
+
 enum CrmStatus {
   NEW
   QUEUED
@@ -132,6 +141,7 @@ model Lead {
   tasks            Task[]
   enrollments      Enrollment[]
   listItems        LeadListItem[]
+  deals            Deal[]
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
 
@@ -287,4 +297,33 @@ model ApiUsage {
   createdAt DateTime @default(now())
 
   @@index([sku, createdAt])
+}
+
+/// A website-build deal with a lead: stage, value, expected close, and why it was won or lost.
+/// Stage rules (closedAt, reasons, stageChangedAt) are kept in step by lib/deals.ts.
+model Deal {
+  id             String    @id @default(uuid())
+  leadId         String
+  lead           Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  name           String
+  /// whole euros
+  amount         Int       @default(0)
+  stage          DealStage @default(DEMO)
+  /// win chance in percent; null = the stage's default (lib/deal-meta.ts)
+  probability    Int?
+  /// expected close date while open (stored at 12:00 UTC of that day)
+  closeDate      DateTime?
+  /// when it moved to WON / LOST; cleared if it reopens
+  closedAt       DateTime?
+  /// reason id from lib/deal-meta.ts (WON_REASONS / LOST_REASONS); required for LOST
+  closeReason    String?
+  closeNote      String?
+  nextStep       String?
+  notes          String?
+  stageChangedAt DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([stage])
+  @@index([leadId])
 }

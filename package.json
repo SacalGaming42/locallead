@@ -22,6 +22,7 @@
     "db:verify-cadences": "tsx scripts/verify-cadences.ts",
     "db:verify-funnel": "tsx scripts/verify-funnel.ts",
     "db:verify-scale": "tsx scripts/verify-scale.ts",
+    "db:verify-deals": "tsx scripts/verify-deals.ts",
     "hours:fetch": "tsx scripts/fetch-hours.ts"
   },
   "dependencies": {

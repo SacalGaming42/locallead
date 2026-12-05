@@ -30,6 +30,7 @@ const TABLE_LABEL: Record<Table, string> = {
   listItems: "List entries",
   savedViews: "Saved views",
   apiUsage: "Places API usage records",
+  deals: "Deals",
 };
 
 function fmtBytes(n: number): string {
@@ -175,13 +176,14 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
             </p>
           </div>
 
-          <dl className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+          <dl className="grid grid-cols-4 gap-2 sm:grid-cols-7">
             {(
               [
                 ["Leads", counts.leads],
                 ["Calls", counts.calls],
                 ["Tasks", counts.tasks],
                 ["Cadences", counts.cadences],
+                ["Deals", counts.deals],
                 ["Lists", counts.lists],
                 ["Views", counts.views],
               ] as const
