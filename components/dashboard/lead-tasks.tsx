@@ -8,6 +8,7 @@ import { addTask, getLeadTasks, removeTasks, updateTasksStatus } from "@/app/act
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { unwrap } from "@/lib/result";
 import { cn } from "@/lib/utils";
 import {
   MAX_TASK_NOTE,
@@ -86,28 +87,25 @@ export function LeadTasks({
 
   const items = state.key.startsWith(`${leadId}:`) ? state.items : null;
 
-  async function act<T>(fn: () => Promise<T>, msg: string | ((result: T) => string)) {
+  async function act<T>(fn: () => Promise<T>, msg: string | ((result: T) => string)): Promise<boolean> {
     setBusy(true);
     try {
       const result = await fn();
       toast.success(typeof msg === "string" ? msg : msg(result));
       setLocal((n) => n + 1);
+      return true;
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "Couldn't update task");
+      return false;
     } finally {
       setBusy(false);
     }
   }
 
   async function create(at: Date, label: string) {
-    await act(
-      () =>
-        addTask(leadId, {
-          type,
-          priority,
-          dueAt: at.toISOString(),
-          note: note.trim() || null,
-        }),
+    const ok = await act(
+      async () =>
+        unwrap(await addTask(leadId, { type, priority, dueAt: at.toISOString(), note: note.trim() || null })),
       // call tasks may have been moved into opening hours on the server: report the real due time
       (task) => {
         const formOpenedAt = presets[0]?.at.getTime();
@@ -117,6 +115,7 @@ export function LeadTasks({
           : `Task added · due ${label.toLowerCase()}`;
       },
     );
+    if (!ok) return; // keep the form and its note for another try
     setAdding(false);
     setNote("");
     setPriority("MEDIUM");
@@ -205,7 +204,7 @@ export function LeadTasks({
                           size="icon-xs"
                           disabled={busy}
                           aria-label="Delete task"
-                          className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                          className="opacity-50 group-hover:opacity-100 focus-visible:opacity-100"
                           onClick={() => act(() => removeTasks([t.id]), "Task deleted")}
                         >
                           <Trash2 />
@@ -271,7 +270,7 @@ export function LeadTasks({
             <p className="text-xs text-rose-600">This lead is do-not-call. Clear the flag to schedule calls.</p>
           ) : (
             <div>
-              <div className="mb-1 text-[11px] text-muted-foreground">Due — pick a time to add the task</div>
+              <div className="mb-1 text-[11px] text-muted-foreground">Pick when it is due to add the task</div>
               <div className="grid grid-cols-3 gap-1.5">
                 {presets.map((p) => (
                   <Button key={p.label} variant="outline" size="sm" disabled={busy} onClick={() => create(p.at, p.label)}>

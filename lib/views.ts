@@ -70,7 +70,7 @@ export const DEFAULT_COLUMNS: ColumnId[] = [
 export function normalizeColumns(v: unknown): ColumnId[] {
   if (!Array.isArray(v)) return DEFAULT_COLUMNS;
   const seen = new Set<ColumnId>();
-  for (const id of v) if (typeof id === "string" && id in COLUMN_BY_ID) seen.add(id as ColumnId);
+  for (const id of v) if (typeof id === "string" && Object.hasOwn(COLUMN_BY_ID, id)) seen.add(id as ColumnId);
   seen.delete("businessName");
   return ["businessName", ...seen];
 }

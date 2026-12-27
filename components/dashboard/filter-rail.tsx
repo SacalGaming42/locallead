@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import type { WebsiteStatus } from "@prisma/client";
 import { MoreHorizontal, RotateCcw } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -53,6 +54,7 @@ type Props = {
   lists: ListOption[];
   onRenameList: (list: ListOption) => void;
   onDeleteList: (list: ListOption) => void;
+  className?: string;
 };
 
 function toggle<T>(list: T[], value: T): T[] {
@@ -88,15 +90,16 @@ function CheckRow({
   leading?: React.ReactNode;
   trailing?: React.ReactNode;
 }) {
+  const inputId = `${useId()}-${id}`; // the rail can be on the page twice (sidebar and narrow-window panel)
   return (
     <label
-      htmlFor={id}
+      htmlFor={inputId}
       className={cn(
         "flex h-7 cursor-pointer items-center gap-2 rounded px-1 text-[13px] hover:bg-muted",
         count === 0 && !checked && "text-muted-foreground",
       )}
     >
-      <Checkbox id={id} checked={checked} onCheckedChange={onToggle} />
+      <Checkbox id={inputId} checked={checked} onCheckedChange={onToggle} />
       {leading}
       <span className="flex-1 truncate">{label}</span>
       <span className="text-xs text-muted-foreground tabular-nums">{count}</span>
@@ -113,11 +116,14 @@ function ClearLink({ onClick }: { onClick: () => void }) {
   );
 }
 
-export function FilterRail({ filters, onChange, onReset, isDefault, options, counts, lists, onRenameList, onDeleteList }: Props) {
+export function FilterRail({ filters, onChange, onReset, isDefault, options, counts, lists, onRenameList, onDeleteList, className }: Props) {
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) => onChange({ ...filters, [key]: value });
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-border bg-zinc-50/60 dark:bg-zinc-950/40">
+    <aside
+      aria-label="Filters"
+      className={cn("flex w-60 shrink-0 flex-col border-r border-border bg-zinc-50/60 dark:bg-zinc-950/40", className)}
+    >
       <div className="flex h-10 items-center justify-between border-b border-border px-3">
         <span className="text-[13px] font-semibold">Filters</span>
         <button

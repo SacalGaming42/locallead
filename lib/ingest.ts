@@ -38,6 +38,34 @@ export type ScrapeSummary = {
 
 const CHECK_CONCURRENCY = 6;
 
+/** Country names (English and Romanian) plus the short forms Google uses. */
+const COUNTRY_NAMES: Set<string> = (() => {
+  const out = new Set(["uk", "usa", "the netherlands", "czech republic"]);
+  const names = ["en", "ro"].map((l) => new Intl.DisplayNames([l], { type: "region", fallback: "none" }));
+  for (let a = 65; a <= 90; a++)
+    for (let b = 65; b <= 90; b++)
+      for (const n of names) {
+        const name = n.of(String.fromCharCode(a, b));
+        if (name) out.add(name.toLowerCase());
+      }
+  return out;
+})();
+
+/** "Str. X 1, Cluj-Napoca 400114, Romania" → "Cluj-Napoca"; "100 Main St, Austin, TX 78701, USA" → "Austin". Null when unclear. */
+function cityFromAddress(address: string): string | null {
+  const parts = address.split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1 && COUNTRY_NAMES.has(parts[parts.length - 1].toLowerCase())) parts.pop();
+  // a state / province on its own: "TX 78701", "ON M5V 2T6", "TX"
+  if (parts.length > 1 && /^[A-Z]{2}(\s+(\d{5}(-\d{4})?|[A-Z]\d[A-Z]\s?\d[A-Z]\d))?$/.test(parts[parts.length - 1])) parts.pop();
+  const city = (parts.pop() ?? "")
+    .replace(/\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/, "") // UK postcode
+    .replace(/\b[A-Z]{2,3}\s+\d{4}$/, "") // Australian state + postcode
+    .replace(/\b\d{4,6}\b/g, "")
+    .replace(/^jude[tț]ul\s+/i, "")
+    .trim();
+  return city && !/\d/.test(city) ? city : null;
+}
+
 /** Bucharest postal codes encode the sector in the 2nd digit (01xxxx = Sector 1 … 06xxxx = Sector 6). */
 export function parseLocation(address: string | null, fallbackCity: string, area?: string | null) {
   const a = address ?? "";
@@ -46,9 +74,7 @@ export function parseLocation(address: string | null, fallbackCity: string, area
   let city: string;
   if (isBucharest) city = "Bucharest";
   else {
-    const last = a.split(",").map((s) => s.trim()).filter(Boolean).pop() ?? "";
-    const cleaned = last.replace(/\b\d{6}\b/g, "").replace(/^jude[tț]ul\s+/i, "").trim();
-    city = cleaned && !/\d/.test(cleaned) ? cleaned : fallbackCity.replace(/^.*,\s*/, "").trim();
+    city = cityFromAddress(a) ?? cityFromAddress(fallbackCity) ?? fallbackCity.trim();
     if (/bucure[sș]ti/i.test(city)) city = "Bucharest";
   }
 
@@ -153,12 +179,14 @@ export async function ingestResults(
 
     if (existing) {
       const phone = existing.phone || r.phoneE164;
+      // a listing that loaded without its rating is a gap in the scrape, not a business that lost its reviews
+      const { rating, reviewCount } = r.rating === null && existing.rating !== null ? existing : r;
       const fresh = {
-        rating: r.rating,
-        reviewCount: r.reviewCount,
+        rating,
+        reviewCount,
         websiteStatus: r.websiteStatus,
         websiteUrl: r.websiteUrl,
-        opportunityScore: computeOpportunityScore({ ...r, phone }),
+        opportunityScore: computeOpportunityScore({ ...r, rating, reviewCount, phone }),
         // fill blanks only — never overwrite data the user may have corrected
         ...(existing.phone ? {} : { phone }),
         ...(existing.address ? {} : r.address ? { address: r.address } : {}),

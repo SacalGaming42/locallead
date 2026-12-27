@@ -52,6 +52,9 @@ export const OUTCOME_BUTTON: Record<OutcomeDef["tone"], string> = {
   red: "hover:border-rose-500/60 hover:bg-rose-50 dark:hover:bg-rose-500/10",
 };
 
+/** Newest calls the Calls page loads. */
+export const MAX_CALL_ROWS = 2_000;
+
 export const MAX_CALL_SECONDS = 4 * 60 * 60;
 
 export function formatDuration(sec: number | null | undefined): string {

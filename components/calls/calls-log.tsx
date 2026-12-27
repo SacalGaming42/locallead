@@ -5,12 +5,15 @@ import Link from "next/link";
 import type { CallOutcome } from "@prisma/client";
 import { Download, PhoneCall, Search } from "lucide-react";
 import { toast } from "sonner";
+import { Segmented } from "@/components/segmented";
+import { Stat, StatStrip } from "@/components/stats";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TopBar } from "@/components/dashboard/top-bar";
 import type { CallRow } from "@/lib/activity";
-import { areaLabel, timeAgo } from "@/lib/leads";
-import { OUTCOMES, OUTCOME_BY_ID, OUTCOME_PILL, formatDateTime, formatDuration } from "@/lib/outcomes";
+import { saveBlob } from "@/lib/download";
+import { areaLabel, csvCell, timeAgo } from "@/lib/leads";
+import { MAX_CALL_ROWS, OUTCOMES, OUTCOME_BY_ID, OUTCOME_PILL, formatDateTime, formatDuration } from "@/lib/outcomes";
 import { formatPhone } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 
@@ -32,12 +35,6 @@ function periodStart(period: Period, now: number): number {
   return now - (period === "7d" ? 7 : 30) * 86_400_000;
 }
 
-function csvCell(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  const s = v instanceof Date ? v.toISOString() : String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-}
-
 function downloadCalls(calls: CallRow[]) {
   const header = ["calledAt", "businessName", "category", "area", "phone", "outcome", "connected", "durationSec", "callbackAt"];
   const rows = calls.map((c) =>
@@ -56,22 +53,7 @@ function downloadCalls(calls: CallRow[]) {
       .join(","),
   );
   const blob = new Blob(["﻿" + [header.join(","), ...rows].join("\r\n")], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `locallead-calls-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(url);
-}
-
-function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
-  return (
-    <div className="min-w-28 rounded-md border border-border px-3 py-2">
-      <div className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
-    </div>
-  );
+  saveBlob(blob, `locallead-calls-${new Date().toISOString().slice(0, 10)}.csv`);
 }
 
 export function CallsLog({ calls, now }: { calls: CallRow[]; now: number }) {
@@ -131,38 +113,25 @@ export function CallsLog({ calls, now }: { calls: CallRow[]; now: number }) {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <TopBar active="calls" meta={`${calls.length} calls logged`} />
+      <TopBar active="calls" meta={calls.length >= MAX_CALL_ROWS ? `Latest ${MAX_CALL_ROWS} calls · Reports counts them all` : `${calls.length} calls logged`} />
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Stat label="Dials" value={stats.dials} />
-        <Stat label="Connects" value={stats.connects} hint={`${stats.connectRate}% connect rate`} />
-        <Stat
-          label="Interested"
-          value={stats.interested}
-          hint={stats.connects ? `${Math.round((stats.interested / stats.connects) * 100)}% of connects` : undefined}
-        />
-        <Stat label="Meetings" value={stats.meetings} />
-        <Stat label="Talk time" value={formatDuration(stats.talk)} hint={stats.avg !== null ? `avg ${formatDuration(stats.avg)}` : "no timed calls"} />
+      <div className="shrink-0 border-b border-border px-4 py-3">
+        <StatStrip>
+          <Stat label="Dials" value={stats.dials} />
+          <Stat label="Connects" value={stats.connects} hint={`${stats.connectRate}% connect rate`} />
+          <Stat
+            label="Interested"
+            value={stats.interested}
+            hint={stats.connects ? `${Math.round((stats.interested / stats.connects) * 100)}% of connects` : undefined}
+          />
+          <Stat label="Meetings" value={stats.meetings} />
+          <Stat label="Talk time" value={formatDuration(stats.talk)} hint={stats.avg !== null ? `avg ${formatDuration(stats.avg)}` : "no timed calls"} />
+        </StatStrip>
       </div>
 
       {/* Filters */}
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-        <div className="flex rounded-md border border-border p-0.5" role="group" aria-label="Period">
-          {PERIODS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setPeriod(p.id)}
-              aria-pressed={period === p.id}
-              className={cn(
-                "rounded px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground",
-                period === p.id && "bg-muted font-medium text-foreground",
-              )}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        <Segmented value={period} options={PERIODS} onChange={setPeriod} label="Period" />
 
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Outcome">
           {OUTCOMES.map((o) => {
@@ -189,7 +158,7 @@ export function CallsLog({ calls, now }: { calls: CallRow[]; now: number }) {
           Reached someone
         </label>
 
-        <div className="relative ml-auto w-60">
+        <div className="relative w-full sm:ml-auto sm:w-52">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
@@ -238,10 +207,10 @@ export function CallsLog({ calls, now }: { calls: CallRow[]; now: number }) {
             )}
           </div>
         ) : (
-          <table className="w-full min-w-[1080px] table-fixed border-collapse text-[13px]">
+          <table className="w-full min-w-[1120px] table-fixed border-collapse text-[13px]">
             <thead className="sticky top-0 z-10 bg-zinc-50 text-left text-[11px] tracking-wide text-muted-foreground uppercase dark:bg-zinc-950">
               <tr className="h-8 border-b border-border">
-                <th className="w-[175px] px-3 font-medium">When</th>
+                <th className="w-[210px] whitespace-nowrap px-3 font-medium">When</th>
                 <th className="px-2 font-medium">Business</th>
                 <th className="w-[120px] px-2 font-medium">Category</th>
                 <th className="w-[130px] px-2 font-medium">Area</th>

@@ -189,7 +189,7 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
               ] as const
             ).map(([label, n]) => (
               <div key={label} className="rounded-md border border-border px-3 py-2">
-                <dt className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</dt>
+                <dt className="text-[11px] text-muted-foreground">{label}</dt>
                 <dd className="text-lg font-semibold tabular-nums">{n.toLocaleString("en-GB")}</dd>
               </div>
             ))}
@@ -288,7 +288,6 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
                 <div className="flex gap-2">
                   <Button
                     onClick={() => runImport(imp.name, imp.text)}
-                    className="bg-blue-600 text-white hover:bg-blue-700"
                     disabled={Object.values(imp.report.added).every((n) => n === 0)}
                   >
                     Import

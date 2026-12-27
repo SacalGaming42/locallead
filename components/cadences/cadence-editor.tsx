@@ -296,7 +296,7 @@ export function CadenceEditor({
         <Button variant="ghost" onClick={onCancel} disabled={saving}>
           Cancel
         </Button>
-        <Button onClick={save} disabled={saving} className="bg-blue-600 text-white hover:bg-blue-700">
+        <Button onClick={save} disabled={saving}>
           {saving ? "Saving…" : "Save cadence"}
         </Button>
       </div>

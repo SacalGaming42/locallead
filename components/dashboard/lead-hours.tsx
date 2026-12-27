@@ -20,6 +20,7 @@ import {
   type WeeklyHours,
 } from "@/lib/hours";
 import { timeAgo } from "@/lib/leads";
+import { unwrap } from "@/lib/result";
 import { OpenBadge, type HoursInfo } from "./badges";
 
 function sourceLine(lead: Lead, clock: number): string {
@@ -82,7 +83,7 @@ export function LeadHours({
   async function fetchFromMaps() {
     setBusy("fetch");
     try {
-      const r = await fetchLeadHours(lead.id);
+      const r = unwrap(await fetchLeadHours(lead.id));
       onUpdated(r.lead);
       if (r.found) toast.success("Opening hours updated from Google Maps", { description: movedNote(r.tasksMoved) });
       else toast.info("The Maps listing shows no opening hours");

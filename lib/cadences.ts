@@ -22,14 +22,16 @@ import type {
   Prisma,
   Task,
 } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 import { prisma } from "./db";
 import { isConnect, isConversation, isInterested, isMeeting } from "./funnel";
 import { snapCallTime } from "./hours";
 import { EXIT_OUTCOMES, EXIT_STATUSES, type EnrolSkip, type StepInput } from "./cadence-meta";
+import { UserError } from "./views";
 
 type Tx = Prisma.TransactionClient;
 
-export class CadenceError extends Error {}
+export class CadenceError extends UserError {}
 
 const LIVE = { in: ["ACTIVE", "PAUSED"] as ("ACTIVE" | "PAUSED")[] };
 const TX_OPTS = { timeout: 30_000 };
@@ -284,6 +286,46 @@ export async function cadenceAfterTasksSettled(taskIds: string[], now = new Date
   }, TX_OPTS);
 }
 
+/**
+ * Finished step tasks reopened (or rescheduled) by hand: the cadence goes back to that step, and the later step's
+ * open task is dropped, so there is still exactly one. A cadence that ran out of steps starts again from there.
+ * When it can't go back (paused, ended for another reason, or the lead is in another cadence now) the task is
+ * kept as an ordinary one.
+ */
+export async function cadenceAfterTasksReopened(taskIds: string[]): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    const reopened = await tx.task.findMany({
+      where: { id: { in: taskIds }, status: "SCHEDULED", enrollmentId: { not: null }, cadenceStepId: { not: null } },
+      include: { cadenceStep: true, enrollment: { include: { cadence: true } } },
+    });
+    const detach = (id: string) => tx.task.update({ where: { id }, data: { enrollmentId: null, cadenceStepId: null } });
+    const handled = new Set<string>();
+    // earliest step first: when several steps of one cadence are reopened together, it goes back to that one
+    reopened.sort((a, b) => a.cadenceStep!.position - b.cadenceStep!.position);
+    for (const t of reopened) {
+      const e = t.enrollment!;
+      const position = t.cadenceStep!.position;
+      const revivable =
+        e.status === "FINISHED" &&
+        e.exitReason === "COMPLETED" &&
+        (await tx.enrollment.count({ where: { leadId: e.leadId, status: LIVE } })) === 0;
+      if (handled.has(e.id) || e.cadence.status !== "ACTIVE" || !(e.status === "ACTIVE" || revivable)) {
+        await detach(t.id);
+        continue;
+      }
+      handled.add(e.id);
+      await tx.task.deleteMany({
+        where: { enrollmentId: e.id, status: "SCHEDULED", cadenceStepId: { not: null }, id: { notIn: reopened.map((r) => r.id) } },
+      });
+      if (e.status !== "ACTIVE" || e.currentStep !== position)
+        await tx.enrollment.update({
+          where: { id: e.id },
+          data: { status: "ACTIVE", currentStep: position, exitReason: null, exitActivityId: null, finishedAt: null },
+        });
+    }
+  }, TX_OPTS);
+}
+
 /** Before tasks are deleted: the open current-step tasks among them (deleting one counts as skipping the step). */
 export async function stepTasksBeingDeleted(taskIds: string[]) {
   const tasks = await prisma.task.findMany({
@@ -345,15 +387,30 @@ export async function enrolLeads(cadenceId: string, leadIds: string[], now = new
     else ok.push(l);
   }
 
-  let firstDue: Date | null = null;
+  // written in batches: thousands of leads can be enrolled at once
+  const first = cadence.steps.find((s) => s.position === 1);
+  const enrollments = ok.map((l) => ({ id: randomUUID(), cadenceId, leadId: l.id, enrolledAt: now }));
+  // a paused cadence schedules its step tasks when it is activated
+  const tasks =
+    cadence.status === "ACTIVE" && first
+      ? ok.map((l, i) => ({
+          leadId: l.id,
+          type: first.type,
+          priority: first.priority,
+          dueAt: stepDueAt(first, l.openingHours, now),
+          note: stepNote(first),
+          enrollmentId: enrollments[i].id,
+          cadenceStepId: first.id,
+        }))
+      : [];
+  const newIds = ok.filter((l) => l.crmStatus === "NEW").map((l) => l.id);
   await prisma.$transaction(async (tx) => {
-    for (const l of ok) {
-      const e = await tx.enrollment.create({ data: { cadenceId, leadId: l.id, enrolledAt: now } });
-      if (l.crmStatus === "NEW") await tx.lead.update({ where: { id: l.id }, data: { crmStatus: "QUEUED" } });
-      const task = await ensureStepTask(tx, e.id, now);
-      if (task && (!firstDue || task.dueAt < firstDue)) firstDue = task.dueAt;
-    }
+    for (let i = 0; i < ok.length; i += 500) await tx.enrollment.createMany({ data: enrollments.slice(i, i + 500) });
+    for (let i = 0; i < newIds.length; i += 500)
+      await tx.lead.updateMany({ where: { id: { in: newIds.slice(i, i + 500) } }, data: { crmStatus: "QUEUED" } });
+    for (let i = 0; i < tasks.length; i += 500) await tx.task.createMany({ data: tasks.slice(i, i + 500) });
   }, TX_OPTS);
+  const firstDue = tasks.reduce<Date | null>((min, t) => (!min || t.dueAt < min ? t.dueAt : min), null);
 
   return { enrolled: ok.length, enrolledIds: ok.map((l) => l.id), skipped, firstDue };
 }

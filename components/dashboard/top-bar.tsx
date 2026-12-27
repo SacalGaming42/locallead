@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Moon, Radar, Sun } from "lucide-react";
+import { ChevronDown, Moon, Radar, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 const NAV = [
@@ -33,10 +34,27 @@ export function TopBar({
         <span className="grid size-6 place-items-center rounded-md bg-zinc-900 text-[11px] font-bold text-white dark:bg-white dark:text-zinc-900">
           LL
         </span>
-        <span className="text-sm font-semibold tracking-tight">LocalLead</span>
+        <span className="hidden text-sm font-semibold tracking-tight sm:inline">LocalLead</span>
       </div>
       <span className="h-4 w-px bg-border" aria-hidden />
-      <nav className="flex items-center gap-1 text-[13px]">
+      {/* narrow windows: the pages move into a menu */}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button variant="ghost" size="lg" className="md:hidden" aria-label="Go to page">
+            {NAV.find((n) => n.id === active)?.label} <ChevronDown />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="min-w-40">
+          {NAV.map((n) => (
+            <DropdownMenuItem key={n.id} asChild>
+              <Link href={n.href} aria-current={active === n.id ? "page" : undefined} className={cn(active === n.id && "font-medium")}>
+                {n.label}
+              </Link>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <nav className="hidden items-center gap-1 text-[13px] md:flex" aria-label="Pages">
         {NAV.map((n) => (
           <Link
             key={n.id}
@@ -51,11 +69,11 @@ export function TopBar({
           </Link>
         ))}
       </nav>
-      {meta && <span className="text-xs text-muted-foreground tabular-nums">{meta}</span>}
+      {meta && <span className="hidden truncate text-xs text-muted-foreground tabular-nums lg:inline">{meta}</span>}
 
       <div className="ml-auto flex items-center gap-1.5">
         {onFindLeads && (
-          <Button size="lg" onClick={onFindLeads} className="bg-blue-600 text-white hover:bg-blue-700">
+          <Button size="lg" onClick={onFindLeads}>
             <Radar /> Find new leads
           </Button>
         )}

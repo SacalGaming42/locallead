@@ -37,6 +37,7 @@ async function DashboardData({ searchParams }: { searchParams: SearchParams }) {
   ]);
   return (
     <Dashboard
+      key={queue ? `focus-${now}` : "table"} // a focus session starts fresh; the table keeps its filters
       initialPage={initialPage}
       initialView={view}
       initialViewId={saved?.id ?? null}
@@ -56,7 +57,7 @@ function DashboardSkeleton() {
     <div className="flex h-screen flex-col">
       <div className="h-11 border-b border-border" />
       <div className="flex flex-1">
-        <div className="w-60 border-r border-border bg-zinc-50/60 dark:bg-zinc-950/40" />
+        <div className="hidden w-60 border-r xl:block border-border bg-zinc-50/60 dark:bg-zinc-950/40" />
         <div className="flex-1 space-y-2 p-4">
           {Array.from({ length: 12 }, (_, i) => (
             <div key={i} className="h-7 animate-pulse rounded bg-muted" />

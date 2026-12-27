@@ -286,7 +286,7 @@ export function ScraperDialog({
               <Button type="button" variant="outline" size="lg" onClick={() => onOpenChange(false)}>
                 Close
               </Button>
-              <Button type="submit" size="lg" disabled={!canRun} className="bg-blue-600 text-white hover:bg-blue-700">
+              <Button type="submit" size="lg" disabled={!canRun}>
                 <Radar /> Start scrape
               </Button>
             </DialogFooter>

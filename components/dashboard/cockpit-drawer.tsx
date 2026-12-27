@@ -108,10 +108,10 @@ function NotesBox({ notes, onSave }: { notes: string | null; onSave: (n: string)
   const [draft, setDraft] = useState(notes ?? "");
   const [state, setState] = useState<"idle" | "saving" | "saved" | "error">("idle");
 
-  // server-side changes (e.g. a disposition appended a log line) flow into the draft
+  // a change from the server flows into the draft, unless there is unsaved typing in it
   if (notes !== base) {
     setBase(notes);
-    setDraft(notes ?? "");
+    if (draft === (base ?? "")) setDraft(notes ?? "");
   }
 
   const dirty = draft !== (notes ?? "");
@@ -127,16 +127,19 @@ function NotesBox({ notes, onSave }: { notes: string | null; onSave: (n: string)
     <div>
       <SectionTitle
         right={
-          <span className="text-[11px] text-muted-foreground">
+          <span
+            role="status"
+            className={cn("text-[11px] text-muted-foreground", state === "error" && "font-medium text-rose-600 dark:text-rose-400")}
+          >
             {state === "saving"
               ? "Saving…"
               : state === "error"
-                ? "Save failed"
+                ? "Not saved. Your text is still here: click in the box and out again to retry"
                 : dirty
-                  ? "Unsaved · saves on blur"
+                  ? "Unsaved · saves when you leave the box"
                   : state === "saved"
                     ? "Saved"
-                    : "Auto-saves on blur"}
+                    : "Saves when you leave the box"}
           </span>
         }
       >
@@ -321,7 +324,7 @@ function ActivityTimeline({
                       size="icon-xs"
                       onClick={() => onRemove(a.id)}
                       aria-label={i === 0 ? "Undo this entry" : "Remove this entry"}
-                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+                      className="opacity-50 group-hover:opacity-100 focus-visible:opacity-100"
                     >
                       {i === 0 ? <Undo2 /> : <Trash2 />}
                     </Button>
@@ -383,7 +386,7 @@ export function CockpitDrawer({
     <aside
       role="complementary"
       aria-label="Cold-calling cockpit"
-      className="fixed top-11 right-0 bottom-0 z-30 flex w-full flex-col border-l border-border bg-background shadow-2xl shadow-zinc-950/10 sm:w-[40vw] sm:min-w-[460px] sm:max-w-[760px] animate-in slide-in-from-right-8 duration-150"
+      className="fixed top-11 right-0 bottom-0 z-30 flex w-full flex-col border-l border-border bg-background shadow-2xl shadow-zinc-950/10 md:w-[40vw] md:min-w-[460px] md:max-w-[760px] animate-in slide-in-from-right-8 duration-150"
     >
       {/* Navigation bar */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3">
@@ -469,7 +472,7 @@ export function CockpitDrawer({
                     <PhoneOff /> <span className="font-mono">{formatPhone(lead.phone)}</span>
                   </Button>
                 ) : (
-                  <Button asChild size="lg" className="bg-blue-600 text-white hover:bg-blue-700">
+                  <Button asChild size="lg">
                     <a href={toTelHref(lead.phone)} onClick={onCallStart}>
                       <Phone /> <span className="font-mono">{formatPhone(lead.phone)}</span>
                     </a>
@@ -516,33 +519,6 @@ export function CockpitDrawer({
           )}
         </header>
 
-        {/* Tasks */}
-        <section className="border-b border-border px-5 py-3">
-          <LeadTasks leadId={lead.id} refreshKey={activityKey} doNotCall={lead.doNotCall} onLoaded={onTasksLoaded} />
-        </section>
-
-        {/* Cadence */}
-        <section className="border-b border-border px-5 py-3">
-          <LeadCadence
-            leadId={lead.id}
-            refreshKey={activityKey}
-            doNotCall={lead.doNotCall}
-            cadences={cadences}
-            onLoaded={onEnrollmentsLoaded}
-            onChanged={onCadenceChanged}
-          />
-        </section>
-
-        {/* Deals */}
-        <section className="border-b border-border px-5 py-3">
-          <LeadDeals lead={lead} refreshKey={activityKey} now={now} />
-        </section>
-
-        {/* Opening hours */}
-        <section className="border-b border-border px-5 py-3">
-          <LeadHours key={lead.id} lead={lead} info={hours} clock={clock} onUpdated={onLeadUpdated} />
-        </section>
-
         {/* Qualification snapshot */}
         <section className="border-b border-border px-5 py-4">
           <SectionTitle>Qualification snapshot</SectionTitle>
@@ -553,21 +529,27 @@ export function CockpitDrawer({
               <RatingCell rating={lead.rating} reviews={lead.reviewCount} />
             </span>
           </div>
-          <ul className="mt-3 divide-y divide-border rounded-md border border-border text-xs">
-            {reasons.map((r) => (
-              <li key={r.label} className="flex items-center justify-between px-2.5 py-1.5">
-                <span className="flex items-center gap-1.5">
-                  <Check className={cn("size-3", r.points > 0 ? "text-emerald-600" : "text-muted-foreground")} />
-                  {r.label}
-                </span>
-                <span className="font-mono text-muted-foreground tabular-nums">+{r.points}</span>
+          <details className="group/score mt-2.5 text-xs">
+            <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <ChevronDown className="size-3 -rotate-90 transition-transform group-open/score:rotate-0" />
+              Why it scores {lead.opportunityScore}
+            </summary>
+            <ul className="mt-2 divide-y divide-border rounded-md border border-border">
+              {reasons.map((r) => (
+                <li key={r.label} className="flex items-center justify-between px-2.5 py-1.5">
+                  <span className="flex items-center gap-1.5">
+                    <Check className={cn("size-3", r.points > 0 ? "text-emerald-600" : "text-muted-foreground")} />
+                    {r.label}
+                  </span>
+                  <span className="font-mono text-muted-foreground tabular-nums">+{r.points}</span>
+                </li>
+              ))}
+              <li className="flex items-center justify-between bg-muted/50 px-2.5 py-1.5 font-medium">
+                <span>Opportunity score</span>
+                <span className="font-mono tabular-nums">{lead.opportunityScore} / 100</span>
               </li>
-            ))}
-            <li className="flex items-center justify-between bg-muted/50 px-2.5 py-1.5 font-medium">
-              <span>Opportunity score</span>
-              <span className="font-mono tabular-nums">{lead.opportunityScore} / 100</span>
-            </li>
-          </ul>
+            </ul>
+          </details>
         </section>
 
         {/* Script */}
@@ -607,7 +589,7 @@ export function CockpitDrawer({
         </section>
 
         {/* Call logger */}
-        <section className="px-5 py-4">
+        <section className="border-b border-border px-5 py-4">
           <SectionTitle
             right={
               <span className="text-[11px] text-muted-foreground" suppressHydrationWarning>
@@ -646,10 +628,38 @@ export function CockpitDrawer({
           <div className="mt-4">
             <NotesBox key={lead.id} notes={lead.callNotes} onSave={onSaveNotes} />
           </div>
+        </section>
 
-          <div className="mt-5">
-            <ActivityTimeline leadId={lead.id} activityKey={activityKey} onRemove={onRemoveActivity} />
-          </div>
+        {/* Tasks */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadTasks leadId={lead.id} refreshKey={activityKey} doNotCall={lead.doNotCall} onLoaded={onTasksLoaded} />
+        </section>
+
+        {/* Cadence */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadCadence
+            leadId={lead.id}
+            refreshKey={activityKey}
+            doNotCall={lead.doNotCall}
+            cadences={cadences}
+            onLoaded={onEnrollmentsLoaded}
+            onChanged={onCadenceChanged}
+          />
+        </section>
+
+        {/* Deals */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadDeals lead={lead} refreshKey={activityKey} now={now} />
+        </section>
+
+        {/* Opening hours */}
+        <section className="border-b border-border px-5 py-3">
+          <LeadHours key={lead.id} lead={lead} info={hours} clock={clock} onUpdated={onLeadUpdated} />
+        </section>
+
+        {/* History */}
+        <section className="px-5 py-4">
+          <ActivityTimeline leadId={lead.id} activityKey={activityKey} onRemove={onRemoveActivity} />
         </section>
       </div>
 
@@ -658,8 +668,8 @@ export function CockpitDrawer({
         <Button variant="ghost" size="lg" onClick={onPrev} disabled={!hasPrev}>
           <ChevronUp /> Previous <Kbd>K</Kbd>
         </Button>
-        <Button size="lg" onClick={onNext} disabled={!hasNext} className="min-w-44">
-          Next lead in queue <Kbd className="border-white/20 bg-white/10 text-current">J</Kbd>
+        <Button variant="outline" size="lg" onClick={onNext} disabled={!hasNext} className="min-w-44">
+          Next lead in queue <Kbd>J</Kbd>
           <ChevronDown />
         </Button>
       </div>

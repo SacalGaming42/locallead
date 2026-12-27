@@ -18,6 +18,7 @@ import {
 } from "@/lib/cadence-meta";
 import type { CadenceOption, LeadEnrollment } from "@/lib/cadences";
 import { timeAgo } from "@/lib/leads";
+import { unwrap } from "@/lib/result";
 import { formatDue } from "@/lib/task-meta";
 import { cn } from "@/lib/utils";
 
@@ -86,6 +87,7 @@ export function LeadCadence({
       onChanged(leadId, enrolled);
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : "Couldn't update cadence");
+      setLocal((n) => n + 1); // show where the cadence really stands
     } finally {
       setBusy(false);
     }
@@ -94,7 +96,7 @@ export function LeadCadence({
   function enrol() {
     if (!chosen) return;
     act(async () => {
-      const r = await enrolInCadence(chosen.id, [leadId]);
+      const r = unwrap(await enrolInCadence(chosen.id, [leadId]));
       if (r.enrolled === 0) throw new Error(`Not added: ${enrolSummary(r, chosen.name, Date.now()).skippedText || "already in a cadence"}`);
       const s = enrolSummary(r, chosen.name, Date.now());
       return [s.title, s.firstDueText].filter(Boolean).join(" · ");
@@ -130,15 +132,15 @@ export function LeadCadence({
             </div>
             <div className="flex shrink-0 items-center gap-0.5">
               {live.status === "ACTIVE" ? (
-                <Button variant="ghost" size="xs" disabled={busy} onClick={() => act(async () => (await updateLeadEnrollments([live.id], "pause"), "Cadence paused for this lead"))}>
+                <Button variant="ghost" size="xs" disabled={busy} onClick={() => act(async () => (unwrap(await updateLeadEnrollments([live.id], "pause")), "Cadence paused for this lead"))}>
                   <Pause /> Pause
                 </Button>
               ) : (
-                <Button variant="ghost" size="xs" disabled={busy} onClick={() => act(async () => (await updateLeadEnrollments([live.id], "resume"), "Cadence resumed"))}>
+                <Button variant="ghost" size="xs" disabled={busy} onClick={() => act(async () => (unwrap(await updateLeadEnrollments([live.id], "resume")), "Cadence resumed"))}>
                   <Play /> Resume
                 </Button>
               )}
-              <Button variant="ghost" size="xs" disabled={busy} onClick={() => act(async () => (await updateLeadEnrollments([live.id], "finish"), "Cadence finished for this lead"))}>
+              <Button variant="ghost" size="xs" disabled={busy} onClick={() => act(async () => (unwrap(await updateLeadEnrollments([live.id], "finish")), "Cadence finished for this lead"))}>
                 <Square /> Finish
               </Button>
             </div>

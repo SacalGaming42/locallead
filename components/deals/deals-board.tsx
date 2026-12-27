@@ -7,6 +7,8 @@ import { ArrowDown, ArrowUp, CalendarClock, ExternalLink, Handshake, MoreHorizon
 import { toast } from "sonner";
 import { moveDealTo, removeDeal } from "@/app/actions";
 import { TopBar } from "@/components/dashboard/top-bar";
+import { Segmented } from "@/components/segmented";
+import { Stat, StatStrip } from "@/components/stats";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -38,6 +40,7 @@ import {
 import type { DealRow } from "@/lib/deals";
 import { norm } from "@/lib/filters";
 import { PERIODS, type Period } from "@/lib/funnel";
+import { useSyncedState } from "@/lib/use-synced-state";
 import { cn } from "@/lib/utils";
 import { CloseDealDialog, DealDialog, type ClosePending, type DealDialogState } from "./deal-dialog";
 
@@ -46,47 +49,6 @@ const CLOSED_PER_COLUMN = 50;
 
 type ViewMode = "board" | "table";
 type TableFilter = "open" | "won" | "lost" | "all";
-
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: { id: T; label: string }[];
-  onChange: (v: T) => void;
-  label: string;
-}) {
-  return (
-    <div className="flex rounded-md border border-border p-0.5" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          aria-pressed={value === o.id}
-          onClick={() => onChange(o.id)}
-          className={cn(
-            "rounded px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground",
-            value === o.id && "bg-muted font-medium text-foreground",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
-  return (
-    <div className="min-w-28 rounded-md border border-border px-3 py-2">
-      <div className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
-    </div>
-  );
-}
 
 function matches(d: DealRow, q: string): boolean {
   if (!q) return true;
@@ -106,7 +68,7 @@ function openOrder(a: DealRow, b: DealRow): number {
 const closedOrder = (a: DealRow, b: DealRow) => new Date(b.closedAt ?? 0).getTime() - new Date(a.closedAt ?? 0).getTime();
 
 export function DealsBoard({ initial, now }: { initial: DealRow[]; now: number }) {
-  const [deals, setDeals] = useState(initial);
+  const [deals, setDeals] = useSyncedState(initial);
   const [mode, setMode] = useState<ViewMode>("board");
   const [period, setPeriod] = useState<Period>("30");
   const [q, setQ] = useState("");
@@ -177,13 +139,15 @@ export function DealsBoard({ initial, now }: { initial: DealRow[]; now: number }
         </Button>
       </div>
 
-      <div className="flex shrink-0 flex-wrap gap-2 border-b border-border px-4 py-3">
-        <Stat label="Open pipeline" value={formatMoneyShort(stats.open.value)} hint={`${stats.open.count} open deal${stats.open.count === 1 ? "" : "s"}`} />
-        <Stat label="Weighted" value={formatMoneyShort(stats.open.weighted)} hint="value × win chance" />
-        <Stat label="Won" value={formatMoneyShort(stats.won.value)} hint={`${stats.won.count} deal${stats.won.count === 1 ? "" : "s"} · ${PERIODS.find((p) => p.id === period)!.label.toLowerCase()}`} />
-        <Stat label="Win rate" value={stats.winRate === null ? "—" : `${stats.winRate}%`} hint={`${stats.won.count} won · ${stats.lost.count} lost`} />
-        <Stat label="Avg won deal" value={stats.avgWon === null ? "—" : formatMoney(stats.avgWon)} />
-        <Stat label="Days to win" value={stats.avgDaysToWin ?? "—"} hint="created → won, average" />
+      <div className="shrink-0 border-b border-border px-4 py-3">
+        <StatStrip>
+          <Stat label="Open pipeline" value={formatMoneyShort(stats.open.value)} hint={`${stats.open.count} open deal${stats.open.count === 1 ? "" : "s"}`} />
+          <Stat label="Weighted" value={formatMoneyShort(stats.open.weighted)} hint="value × win chance" />
+          <Stat label="Won" value={formatMoneyShort(stats.won.value)} hint={`${stats.won.count} deal${stats.won.count === 1 ? "" : "s"} · ${PERIODS.find((p) => p.id === period)!.label.toLowerCase()}`} />
+          <Stat label="Win rate" value={stats.winRate === null ? "—" : `${stats.winRate}%`} hint={`${stats.won.count} won · ${stats.lost.count} lost`} />
+          <Stat label="Avg won deal" value={stats.avgWon === null ? "—" : formatMoney(stats.avgWon)} />
+          <Stat label="Days to win" value={stats.avgDaysToWin ?? "—"} hint="created → won, average" />
+        </StatStrip>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
@@ -201,7 +165,7 @@ export function DealsBoard({ initial, now }: { initial: DealRow[]; now: number }
             </div>
           </div>
         ) : mode === "board" ? (
-          <div className="flex h-full min-w-max gap-3 p-4">
+          <div className="flex h-full min-w-max gap-3 p-4 xl:min-w-0">
             {DEAL_STAGES.map((s) => {
               const open = s.kind === "open";
               const all = visible.filter((d) => d.stage === s.id && (open || closedVisible.has(d.id)));
@@ -230,7 +194,7 @@ export function DealsBoard({ initial, now }: { initial: DealRow[]; now: number }
                     if (dragging) move(dragging, s.id);
                   }}
                   className={cn(
-                    "flex w-72 shrink-0 flex-col rounded-md border border-border bg-zinc-50/60 dark:bg-zinc-950/40",
+                    "flex w-64 shrink-0 flex-col rounded-md xl:w-auto xl:min-w-0 xl:flex-1 border border-border bg-zinc-50/60 dark:bg-zinc-950/40",
                     over === s.id && canDrop && "border-blue-500 bg-blue-50/60 dark:bg-blue-500/10",
                   )}
                 >

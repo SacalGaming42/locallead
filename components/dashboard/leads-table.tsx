@@ -150,6 +150,7 @@ export function LeadsTable({
                     isNew={recentIds.has(l.id)}
                     hours={hours?.get(l.id)}
                     now={now}
+                    onOpen={onOpen}
                     onStatusChange={onStatusChange}
                   />
                 ))}
@@ -169,6 +170,7 @@ function Cell({
   isNew,
   hours,
   now,
+  onOpen,
   onStatusChange,
 }: {
   id: ColumnId;
@@ -176,6 +178,7 @@ function Cell({
   isNew: boolean;
   hours: HoursInfo | undefined;
   now: number;
+  onOpen: (id: string) => void;
   onStatusChange: (id: string, status: CrmStatus) => void;
 }) {
   switch (id) {
@@ -183,9 +186,18 @@ function Cell({
       return (
         <td className="max-w-[300px] px-2">
           <div className="flex items-center gap-1.5">
-            <span className="truncate font-medium text-foreground" title={l.businessName}>
+            {/* a real button, so the cockpit opens from the keyboard too */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpen(l.id);
+              }}
+              className="truncate rounded-sm text-left font-medium text-foreground"
+              title={l.businessName}
+            >
               {l.businessName}
-            </span>
+            </button>
             {isNew && (
               <span className="shrink-0 rounded bg-blue-600 px-1 py-px text-[9px] font-semibold tracking-wide text-white uppercase">
                 New
@@ -314,7 +326,7 @@ export function Pager({
   const from = total === 0 ? 0 : page * pageSize + 1;
   const to = Math.min(total, (page + 1) * pageSize);
   return (
-    <div className="flex h-9 shrink-0 items-center gap-3 border-t border-border px-3 text-xs text-muted-foreground">
+    <div className="flex h-9 shrink-0 items-center gap-3 border-t border-border px-3 text-xs whitespace-nowrap text-muted-foreground">
       {loading && <Loader2 className="size-3.5 animate-spin" aria-label="Loading" />}
       <span className="tabular-nums" aria-live="polite">
         {from}–{to} of {total}

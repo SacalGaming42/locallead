@@ -94,6 +94,11 @@ const str =
   (max = 20_000) =>
   (v: unknown, w: string) =>
     typeof v === "string" && v.length <= max ? v : fail(w, "expected text");
+/** Shown as a link and opened by the headless browser, so only web addresses. */
+const webUrl = (v: unknown, w: string) => {
+  const s = str(2_000)(v, w) as string;
+  return /^https?:\/\//i.test(s) && URL.canParse(s) ? s : fail(w, "expected a web address (http or https)");
+};
 const id = (v: unknown, w: string) => (typeof v === "string" && v.length > 0 && v.length <= 64 ? v : fail(w, "expected an id"));
 const opt =
   <T,>(f: (v: unknown, w: string) => T) =>
@@ -109,7 +114,7 @@ const date = (v: unknown, w: string) => {
 const oneOf =
   (values: Record<string, string>) =>
   (v: unknown, w: string) =>
-    typeof v === "string" && v in values ? v : fail(w, `expected one of ${Object.keys(values).join(", ")}`);
+    typeof v === "string" && Object.hasOwn(values, v) ? v : fail(w, `expected one of ${Object.keys(values).join(", ")}`);
 
 const SPECS: Record<Table, Spec> = {
   leads: {
@@ -120,8 +125,8 @@ const SPECS: Record<Table, Spec> = {
     neighborhood: opt(str(200)),
     address: str(500),
     phone: str(40),
-    googleMapsUrl: str(2_000),
-    websiteUrl: opt(str(2_000)),
+    googleMapsUrl: webUrl,
+    websiteUrl: opt(webUrl),
     websiteStatus: oneOf(WebsiteStatus),
     rating: opt(float),
     reviewCount: int,

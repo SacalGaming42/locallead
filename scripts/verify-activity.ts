@@ -88,6 +88,18 @@ async function main() {
   u = await removeActivity(oldest.id);
   check("remove older entry: no revert", !u.reverted && u.lead.crmStatus === "INTERESTED");
 
+  // ── undo leaves flags the entry didn't set ───────────────────────
+  await logCall({ leadId: lead.id, outcome: "DO_NOT_CALL" });
+  await setLeadFlags(lead.id, { doNotCall: false });
+  let later = await logCall({ leadId: lead.id, outcome: "NO_ANSWER" });
+  u = await removeActivity(later.activity.id);
+  check("undoing a later call keeps a cleared do-not-call cleared", !u.lead.doNotCall);
+  await prisma.lead.update({ where: { id: lead.id }, data: { doNotCall: true } }); // e.g. imported
+  later = await logCall({ leadId: lead.id, outcome: "NO_ANSWER" });
+  u = await removeActivity(later.activity.id);
+  check("undoing a call keeps a do-not-call set elsewhere", u.lead.doNotCall);
+  await setLeadFlags(lead.id, { doNotCall: false });
+
   // ── calls log ────────────────────────────────────────────────────
   const calls = await recentCalls();
   const mine = calls.filter((c) => c.leadId === lead.id);

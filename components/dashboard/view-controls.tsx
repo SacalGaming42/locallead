@@ -85,7 +85,7 @@ function NameForm({ prompt, onClose }: { prompt: NamePrompt; onClose: () => void
         <Button type="button" variant="outline" onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" disabled={!name.trim() || busy} className="bg-blue-600 text-white hover:bg-blue-700">
+        <Button type="submit" disabled={!name.trim() || busy}>
           {prompt.submit}
         </Button>
       </DialogFooter>

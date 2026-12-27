@@ -20,6 +20,8 @@ import {
 import { toast } from "sonner";
 import { changeCadenceStatus, getCadenceOverview, removeCadence, saveCadence, updateLeadEnrollments } from "@/app/actions";
 import { TopBar } from "@/components/dashboard/top-bar";
+import { Segmented } from "@/components/segmented";
+import { Stat, StatStrip } from "@/components/stats";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -38,26 +40,18 @@ import {
 import type { CadenceDetail, EnrollmentAction, EnrollmentRow } from "@/lib/cadences";
 import { areaLabel, timeAgo } from "@/lib/leads";
 import { PRIORITY_LABEL, PRIORITY_PILL, formatDue } from "@/lib/task-meta";
+import { unwrap, type Result } from "@/lib/result";
+import { useSyncedState } from "@/lib/use-synced-state";
 import { cn } from "@/lib/utils";
 import { CadenceEditor, type CadenceDraft } from "./cadence-editor";
 
 type EnrollFilter = "live" | EnrollmentStatus | "all";
 type Mode = { kind: "view" } | { kind: "edit"; id: string } | { kind: "new" };
 
-function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
-  return (
-    <div className="min-w-24 rounded-md border border-border px-3 py-2">
-      <div className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
-    </div>
-  );
-}
-
 const pct = (n: number, of: number) => (of ? `${Math.round((n / of) * 100)}%` : "—");
 
 export function CadencesBoard({ initial, now }: { initial: CadenceDetail[]; now: number }) {
-  const [cadences, setCadences] = useState<CadenceDetail[]>(initial);
+  const [cadences, setCadences] = useSyncedState<CadenceDetail[]>(initial);
   const [selectedId, setSelectedId] = useState<string | null>(
     () => initial.find((c) => c.status !== "ARCHIVED")?.id ?? initial[0]?.id ?? null,
   );
@@ -86,10 +80,10 @@ export function CadencesBoard({ initial, now }: { initial: CadenceDetail[]; now:
     setSelected(new Set());
   }
 
-  async function run<T>(fn: () => Promise<T>, msg: (r: T) => string, selectId?: string | null) {
+  async function run<T>(fn: () => Promise<Result<T>>, msg: (r: T) => string, selectId?: string | null) {
     setSaving(true);
     try {
-      const r = await fn();
+      const r = unwrap(await fn());
       toast.success(msg(r));
       await refresh(selectId);
       return r;
@@ -149,9 +143,9 @@ export function CadencesBoard({ initial, now }: { initial: CadenceDetail[]; now:
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <TopBar active="cadences" meta={`${cadences.filter((c) => c.status !== "ARCHIVED").length} cadences · ${totalLive} leads in progress`} />
 
-      <div className="flex min-h-0 flex-1">
-        {/* Cadence list */}
-        <aside className="flex w-72 shrink-0 flex-col border-r border-border bg-zinc-50/60 dark:bg-zinc-950/40">
+      <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        {/* Cadence list (on top in narrow windows) */}
+        <aside className="flex max-h-52 shrink-0 flex-col border-b md:max-h-none md:w-72 md:border-r md:border-b-0 border-border bg-zinc-50/60 dark:bg-zinc-950/40">
           <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3">
             <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Cadences</span>
             <Button size="sm" onClick={() => setMode({ kind: "new" })} disabled={mode.kind === "new"}>
@@ -198,7 +192,7 @@ export function CadencesBoard({ initial, now }: { initial: CadenceDetail[]; now:
         </aside>
 
         {/* Detail */}
-        <main className="min-w-0 flex-1 overflow-y-auto">
+        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           {mode.kind === "new" ? (
             <div className="mx-auto max-w-4xl p-5">
               <h1 className="mb-1 text-base font-semibold">New cadence</h1>
@@ -329,7 +323,7 @@ function CadenceView({
             </Button>
           )}
           {c.status === "PAUSED" && (
-            <Button onClick={() => onStatus("ACTIVE")} disabled={saving} className="bg-blue-600 text-white hover:bg-blue-700">
+            <Button onClick={() => onStatus("ACTIVE")} disabled={saving}>
               <Play /> Activate
             </Button>
           )}
@@ -361,15 +355,17 @@ function CadenceView({
       </div>
 
       {/* Stats */}
-      <div className="flex flex-wrap gap-2">
-        <Stat label="Active" value={c.stats.active} />
-        <Stat label="Paused" value={c.stats.paused} />
-        <Stat label="Finished" value={c.stats.finished} hint={total ? `of ${total} enrolled` : "none yet"} />
-        <Stat label="Won" value={c.stats.positive} hint="interested or meeting" />
-        <Stat label="Win rate" value={pct(c.stats.positive, c.stats.finished)} hint="of finished" />
+      <div className="flex flex-wrap items-stretch gap-3">
+        <StatStrip>
+          <Stat label="Active" value={c.stats.active} />
+          <Stat label="Paused" value={c.stats.paused} />
+          <Stat label="Finished" value={c.stats.finished} hint={total ? `of ${total} enrolled` : "none yet"} />
+          <Stat label="Won" value={c.stats.positive} hint="interested or meeting" />
+          <Stat label="Win rate" value={pct(c.stats.positive, c.stats.finished)} hint="of finished" />
+        </StatStrip>
         {exits.length > 0 && (
           <div className="min-w-48 rounded-md border border-border px-3 py-2">
-            <div className="text-[11px] tracking-wide text-muted-foreground uppercase">How leads left</div>
+            <div className="text-[11px] text-muted-foreground">How leads left</div>
             <ul className="mt-1 space-y-0.5 text-xs">
               {exits.map(([reason, n]) => (
                 <li key={reason} className="flex justify-between gap-3">
@@ -399,11 +395,11 @@ function CadenceView({
                     {s.delayMinutes === 0 ? "Right away" : `Wait ${formatDelay(s.delayMinutes).replace(/^after /, "")}`} after{" "}
                     {delayAnchor(s.position)}
                   </div>
-                  <div className="flex items-start gap-2.5 rounded-md border border-border px-3 py-2">
+                  <div className="flex flex-wrap items-start gap-2.5 rounded-md border border-border px-3 py-2">
                     <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-muted text-[11px] font-semibold tabular-nums">
                       {s.position}
                     </span>
-                    <div className="min-w-0 flex-1">
+                    <div className="min-w-0 flex-1 basis-60">
                       <div className="flex flex-wrap items-center gap-2 text-[13px]">
                         <Icon className="size-3.5 text-muted-foreground" />
                         <span className="font-medium">{STEP_TYPE_LABEL[s.type]}</span>
@@ -416,7 +412,7 @@ function CadenceView({
                         <p className="mt-1 line-clamp-2 border-l-2 border-blue-600/60 pl-2 text-xs text-muted-foreground">{s.script}</p>
                       )}
                     </div>
-                    <div className="shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
+                    <div className="text-[11px] text-muted-foreground tabular-nums md:text-right">
                       <div>
                         {s.stats.open} open · {s.stats.done} done · {s.stats.skipped} skipped
                       </div>
@@ -485,24 +481,14 @@ function EnrollmentsTable({
     <section aria-label="Leads in this cadence">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Leads</h2>
-        <div className="flex rounded-md border border-border p-0.5" role="group" aria-label="Enrollment status">
-          {tabs.map(([id, label, n]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={filter === id}
-              onClick={() => onFilter(id)}
-              className={cn(
-                "rounded px-2 py-0.5 text-xs text-muted-foreground tabular-nums hover:text-foreground",
-                filter === id && "bg-muted font-medium text-foreground",
-              )}
-            >
-              {label} · {n}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          label="Enrollment status"
+          value={filter}
+          options={tabs.map(([id, label, n]) => ({ id, label: `${label} · ${n}` }))}
+          onChange={onFilter}
+        />
         {ids.length > 0 && (
-          <div className="flex items-center gap-1.5 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
             <span className="font-medium text-blue-800 tabular-nums dark:text-blue-200">{ids.length} selected</span>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => onAction(ids, "pause")}>
               <Pause /> Pause
@@ -535,8 +521,8 @@ function EnrollmentsTable({
             : "No leads in this view."}
         </p>
       ) : (
-        <div className="overflow-hidden rounded-md border border-border">
-          <table className="w-full text-[13px]">
+        <div className="overflow-x-auto rounded-md border border-border">
+          <table className="w-full min-w-[640px] text-[13px]">
             <thead className="bg-zinc-50 text-[11px] text-muted-foreground uppercase dark:bg-zinc-950">
               <tr className="h-8 border-b border-border text-left">
                 <th className="w-8 px-2">

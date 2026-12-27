@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import type { DealStage } from "@prisma/client";
 import { Search, Trash2 } from "lucide-react";
-import { addDeal, findDealLeads, moveDealTo, removeDeal, saveDeal, type Result } from "@/app/actions";
+import { addDeal, findDealLeads, moveDealTo, removeDeal, saveDeal } from "@/app/actions";
+import type { Result } from "@/lib/result";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -170,7 +171,9 @@ function DealForm({
     e.preventDefault();
     if (busy) return;
     if (!lead) return setError("Pick the business this deal is with");
-    const amount = amountText.trim() === "" ? 0 : Number(amountText.replace(/[\s,.€]/g, ""));
+    // "1,200", "1.200" and "1 200" are thousands; "900.50" is not 90050
+    const typed = amountText.replace(/[\s€]/g, "");
+    const amount = typed === "" ? 0 : /^\d+$|^\d{1,3}([.,]\d{3})+$/.test(typed) ? Number(typed.replace(/[.,]/g, "")) : NaN;
     if (!Number.isInteger(amount) || amount < 0 || amount > MAX_DEAL_AMOUNT) return setError("Amount must be a whole number of euros");
     const probability = probText.trim() === "" ? null : Number(probText);
     if (probability !== null && (!Number.isInteger(probability) || probability < 0 || probability > 100))

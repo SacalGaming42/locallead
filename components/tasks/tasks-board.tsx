@@ -19,10 +19,12 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
-import { removeTasks, rescheduleTasksTo, updateTasksStatus } from "@/app/actions";
+import { getTasks, removeTasks, rescheduleTasksTo, updateTasksStatus } from "@/app/actions";
 import { TopBar } from "@/components/dashboard/top-bar";
 import { DialGoal } from "@/components/reports/dial-goal";
 import { dayKey } from "@/lib/funnel";
+import { Segmented } from "@/components/segmented";
+import { Stat, StatStrip } from "@/components/stats";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -38,6 +40,7 @@ import { hoursInfo, snapCallTime } from "@/lib/hours";
 import { areaLabel } from "@/lib/leads";
 import { formatDateTime } from "@/lib/outcomes";
 import {
+  MAX_TASK_ROWS,
   PRIORITY_LABEL,
   PRIORITY_PILL,
   TASK_TYPE_LABEL,
@@ -52,6 +55,7 @@ import {
   type DueGroup,
 } from "@/lib/task-meta";
 import type { TaskRow } from "@/lib/tasks";
+import { useSyncedState } from "@/lib/use-synced-state";
 import { cn } from "@/lib/utils";
 
 type View = "open" | "done";
@@ -63,17 +67,10 @@ const GROUPS: { id: DueGroup; label: string; empty: string }[] = [
   { id: "upcoming", label: "Upcoming", empty: "" },
 ];
 
-function Stat({ label, value, hint, tone }: { label: string; value: string | number; hint?: string; tone?: "red" }) {
-  return (
-    <div className="min-w-28 rounded-md border border-border px-3 py-2">
-      <div className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className={cn("mt-0.5 text-lg font-semibold tabular-nums", tone === "red" && value !== 0 && "text-rose-600 dark:text-rose-400")}>
-        {value}
-      </div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
-    </div>
-  );
-}
+/** One task: a single line, or a name with its details underneath in narrow windows. */
+const ROW = "group flex min-h-10 items-center gap-2 border-b border-border px-3 py-1.5 text-[13px] hover:bg-muted/40 md:h-10 md:py-0";
+const ROW_TEXT = "flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 gap-y-0.5 md:flex-nowrap";
+const ROW_NAME = "w-full truncate md:w-auto";
 
 /** Which cadence (and step) generated a task. */
 function CadenceChip({ t }: { t: TaskRow }) {
@@ -126,7 +123,7 @@ export function TasksBoard({
   callTimes?: number[];
 }) {
   const dialsToday = useMemo(() => callTimes.filter((t) => dayKey(t) === dayKey(now)).length, [callTimes, now]);
-  const [tasks, setTasks] = useState<TaskRow[]>(initialTasks);
+  const [tasks, setTasks] = useSyncedState<TaskRow[]>(initialTasks);
   const [view, setView] = useState<View>("open");
   const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [search, setSearch] = useState("");
@@ -196,6 +193,8 @@ export function TasksBoard({
     try {
       const n = await action();
       toast.success(msg(n));
+      // a cadence can add its next step's task, or drop it again when a step is reopened
+      if (before.some((t) => idSet.has(t.id) && t.enrollment)) setTasks(await getTasks());
     } catch {
       setTasks(before);
       toast.error("Couldn't update tasks");
@@ -262,8 +261,9 @@ export function TasksBoard({
     const late = new Date(t.dueAt).getTime() < now;
     const blocked = t.type === "CALL" && t.lead.doNotCall;
     const hours = t.type === "CALL" && !blocked ? hoursInfo(t.lead.openingHours, now) : null;
+    const dueClass = cn("text-xs tabular-nums", late ? "font-medium text-rose-600 dark:text-rose-400" : "text-muted-foreground");
     return (
-      <li key={t.id} className="group flex h-10 items-center gap-2 border-b border-border px-3 text-[13px] hover:bg-muted/40">
+      <li key={t.id} className={ROW}>
         <Checkbox checked={selected.has(t.id)} onCheckedChange={() => toggle(t.id)} aria-label={`Select task for ${t.lead.businessName}`} />
         <Tooltip>
           <TooltipTrigger asChild>
@@ -271,7 +271,7 @@ export function TasksBoard({
               type="button"
               onClick={() => setStatus([t.id], "COMPLETED")}
               aria-label="Mark done"
-              className="grid size-5 shrink-0 place-items-center rounded-full border border-border text-transparent transition-colors hover:border-emerald-600 hover:text-emerald-600"
+              className="grid size-5 shrink-0 place-items-center rounded-full border border-input text-transparent transition-colors hover:border-emerald-600 hover:text-emerald-600"
             >
               <Check className="size-3" />
             </button>
@@ -279,10 +279,13 @@ export function TasksBoard({
           <TooltipContent>Mark done</TooltipContent>
         </Tooltip>
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-label={TASK_TYPE_LABEL[t.type]} />
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <Link href={`/?lead=${t.lead.id}`} className="truncate font-medium hover:underline" title="Open in the cockpit">
+        <div className={ROW_TEXT}>
+          <Link href={`/?lead=${t.lead.id}`} className={cn(ROW_NAME, "font-medium hover:underline")} title="Open in the cockpit">
             {t.lead.businessName}
           </Link>
+          <span className={cn(dueClass, "md:hidden")} suppressHydrationWarning>
+            {formatDue(t.dueAt, now)}
+          </span>
           <span className="truncate text-xs text-muted-foreground">{t.note || TASK_TYPE_LABEL[t.type]}</span>
           <CadenceChip t={t} />
           {blocked && (
@@ -302,16 +305,13 @@ export function TasksBoard({
         <span className="hidden w-40 truncate text-xs text-muted-foreground lg:block">
           {t.lead.category} · {areaLabel(t.lead)}
         </span>
-        <span
-          className={cn("w-36 text-right text-xs tabular-nums", late ? "font-medium text-rose-600 dark:text-rose-400" : "text-muted-foreground")}
-          suppressHydrationWarning
-        >
+        <span className={cn(dueClass, "hidden w-36 shrink-0 text-right md:block")} suppressHydrationWarning>
           {formatDue(t.dueAt, now)}
         </span>
-        <span className="w-16 text-center">
+        <span className="hidden w-16 shrink-0 text-center md:block">
           <span className={cn("rounded px-1.5 py-px text-[11px] font-medium", PRIORITY_PILL[t.priority])}>{PRIORITY_LABEL[t.priority]}</span>
         </span>
-        <div className="flex w-20 justify-end gap-0.5 opacity-60 group-hover:opacity-100">
+        <div className="flex shrink-0 justify-end gap-0.5 opacity-60 group-focus-within:opacity-100 group-hover:opacity-100">
           <RescheduleMenu onPick={(at, label) => reschedule([t.id], at, label)}>
             <Button variant="ghost" size="icon-sm" aria-label="Reschedule">
               <CalendarClock />
@@ -331,24 +331,24 @@ export function TasksBoard({
   function doneRow(t: TaskRow) {
     const onTime = t.status === "COMPLETED" ? wasOnTime(t) : null;
     return (
-      <li key={t.id} className="group flex h-10 items-center gap-2 border-b border-border px-3 text-[13px] hover:bg-muted/40">
+      <li key={t.id} className={ROW}>
         <Checkbox checked={selected.has(t.id)} onCheckedChange={() => toggle(t.id)} aria-label={`Select task for ${t.lead.businessName}`} />
         {t.status === "COMPLETED" ? (
           <CircleCheck className="size-4 shrink-0 text-emerald-600" aria-label="Completed" />
         ) : (
           <CircleSlash className="size-4 shrink-0 text-muted-foreground" aria-label="Skipped" />
         )}
-        <div className="flex min-w-0 flex-1 items-baseline gap-2">
-          <Link href={`/?lead=${t.lead.id}`} className="truncate font-medium text-muted-foreground hover:underline">
+        <div className={ROW_TEXT}>
+          <Link href={`/?lead=${t.lead.id}`} className={cn(ROW_NAME, "font-medium text-muted-foreground hover:underline")}>
             {t.lead.businessName}
           </Link>
           <span className="truncate text-xs text-muted-foreground">{t.note || TASK_TYPE_LABEL[t.type]}</span>
           <CadenceChip t={t} />
         </div>
-        <span className="w-44 text-right text-xs text-muted-foreground tabular-nums" suppressHydrationWarning>
+        <span className="hidden w-44 shrink-0 text-right text-xs text-muted-foreground tabular-nums md:block" suppressHydrationWarning>
           {t.status === "COMPLETED" ? "Done" : "Skipped"} {t.completedAt ? formatDateTime(t.completedAt) : ""}
         </span>
-        <span className="w-16 text-center">
+        <span className="hidden w-16 shrink-0 text-center sm:block">
           {onTime !== null && (
             <span
               className={cn(
@@ -362,7 +362,7 @@ export function TasksBoard({
             </span>
           )}
         </span>
-        <div className="flex w-20 justify-end">
+        <div className="flex shrink-0 justify-end">
           <Button variant="ghost" size="sm" onClick={() => setStatus([t.id], "SCHEDULED")} className="opacity-60 group-hover:opacity-100">
             <RotateCcw /> Reopen
           </Button>
@@ -373,22 +373,24 @@ export function TasksBoard({
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <TopBar active="tasks" meta={`${open.length} open task${open.length === 1 ? "" : "s"}`} />
+      <TopBar active="tasks" meta={tasks.length >= MAX_TASK_ROWS ? `First ${MAX_TASK_ROWS} tasks, soonest due` : `${open.length} open task${open.length === 1 ? "" : "s"}`} />
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-3">
-        <Stat label="Overdue" value={stats.overdue} tone="red" />
-        <Stat label="Due today" value={stats.today} />
-        <Stat label="Upcoming" value={stats.upcoming} />
-        <Stat label="Done today" value={stats.doneToday} />
-        <Stat
-          label="On time"
-          value={stats.onTimeRate === null ? "—" : `${stats.onTimeRate}%`}
-          hint={stats.completed ? `of ${stats.completed} done in 14 days` : "nothing done yet"}
-        />
-        <DialGoal dialsToday={dialsToday} />
-        <div className="ml-auto">
+      <div className="flex shrink-0 flex-wrap items-stretch gap-3 border-b border-border px-4 py-3">
+        <StatStrip>
+          <Stat label="Overdue" value={stats.overdue} tone="red" />
+          <Stat label="Due today" value={stats.today} />
+          <Stat label="Upcoming" value={stats.upcoming} />
+          <Stat label="Done today" value={stats.doneToday} />
+          <Stat
+            label="On time"
+            value={stats.onTimeRate === null ? "—" : `${stats.onTimeRate}%`}
+            hint={stats.completed ? `of ${stats.completed} done in 14 days` : "nothing done yet"}
+          />
+        </StatStrip>
+        <DialGoal dialsToday={dialsToday} className="max-sm:flex-1" />
+        <div className="flex items-center lg:ml-auto">
           {stats.dueNow > 0 ? (
-            <Button asChild size="lg" className="bg-blue-600 text-white hover:bg-blue-700">
+            <Button asChild size="lg">
               <Link href="/?focus=1">
                 <Crosshair /> Start focus · {stats.dueNow} due
               </Link>
@@ -402,56 +404,32 @@ export function TasksBoard({
       </div>
 
       {/* Filters / bulk bar */}
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-        <div className="flex rounded-md border border-border p-0.5" role="group" aria-label="View">
-          {(
-            [
-              ["open", `Open · ${open.length}`],
-              ["done", `Done · ${finished.length}`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={view === id}
-              onClick={() => {
-                setView(id);
-                setSelected(new Set());
-              }}
-              className={cn(
-                "rounded px-2 py-0.5 text-xs text-muted-foreground tabular-nums hover:text-foreground",
-                view === id && "bg-muted font-medium text-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="flex rounded-md border border-border p-0.5" role="group" aria-label="Task type">
-          {(
-            [
-              ["all", "All types"],
-              ["CALL", "Calls"],
-              ["ACTION", "Action items"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={typeFilter === id}
-              onClick={() => setTypeFilter(id)}
-              className={cn(
-                "rounded px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground",
-                typeFilter === id && "bg-muted font-medium text-foreground",
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+      <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
+        <Segmented
+          label="View"
+          value={view}
+          options={[
+            { id: "open", label: `Open · ${open.length}` },
+            { id: "done", label: `Done · ${finished.length}` },
+          ]}
+          onChange={(v) => {
+            setView(v);
+            setSelected(new Set());
+          }}
+        />
+        <Segmented
+          label="Task type"
+          value={typeFilter}
+          options={[
+            { id: "all", label: "All types" },
+            { id: "CALL", label: "Calls" },
+            { id: "ACTION", label: "Action items" },
+          ]}
+          onChange={setTypeFilter}
+        />
 
         {selectedIds.length > 0 && (
-          <div className="flex items-center gap-1.5 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
+          <div className="flex flex-wrap items-center gap-1.5 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
             <span className="font-medium text-blue-800 tabular-nums dark:text-blue-200">{selectedIds.length} selected</span>
             {view === "open" ? (
               <>
@@ -481,7 +459,7 @@ export function TasksBoard({
           </div>
         )}
 
-        <div className="relative ml-auto w-60">
+        <div className="relative w-full sm:ml-auto sm:w-60">
           <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}

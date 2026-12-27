@@ -87,7 +87,8 @@ export function normalizeWebsiteUrl(raw: string | null | undefined): string | nu
   let s = raw.trim();
   if (!s) return null;
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
-    if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return null; // mailto:, tel:, javascript: ...
+    const hostWithPort = /^[a-z0-9-]+(\.[a-z0-9-]+)+:\d{1,5}([/?#]|$)/i.test(s); // example.ro:8080
+    if (!hostWithPort && /^[a-z][a-z0-9+.-]*:/i.test(s)) return null; // mailto:, tel:, javascript: ...
     s = "https://" + s.replace(/^\/+/, "");
   }
   let u: URL;
@@ -110,11 +111,19 @@ type Probe =
   | { ok: true; finalUrl: string; status: number }
   | { ok: false; reason: "timeout" | "network" | "http"; status?: number; finalUrl?: string };
 
-/** Bot-protection walls (Cloudflare challenge etc.) mean the site exists and is up. */
+/** Headers and server names of common bot-protection services. */
+const WALL_HEADERS = ["cf-mitigated", "x-sucuri-id", "x-iinfo", "x-datadome"];
+const WALL_SERVERS = ["cloudflare", "akamai", "sucuri", "imperva", "ddos-guard"];
+
+/**
+ * Bot-protection walls (Cloudflare challenge etc.) mean the site exists and is up. So does 429: it is telling us
+ * to slow down. A plain 403 stays an error, because visitors to a half-configured site see the same thing.
+ */
 function isBotWall(res: Response): boolean {
-  if (![403, 429, 503].includes(res.status)) return false;
+  if (res.status === 429) return true;
+  if (![403, 503].includes(res.status)) return false;
   const server = res.headers.get("server")?.toLowerCase() ?? "";
-  return res.headers.has("cf-mitigated") || server.includes("cloudflare") || server.includes("akamai");
+  return WALL_HEADERS.some((h) => res.headers.has(h)) || WALL_SERVERS.some((s) => server.includes(s));
 }
 
 async function request(url: string, method: "HEAD" | "GET", opts: Required<CheckOptions>): Promise<Probe> {
@@ -140,10 +149,10 @@ async function request(url: string, method: "HEAD" | "GET", opts: Required<Check
   }
 }
 
-/** HEAD first (cheap); many servers reject HEAD, so fall back to GET unless it timed out. */
+/** HEAD first (cheap); many servers reject it, and some never answer it, so GET has the last word. */
 async function probe(url: string, opts: Required<CheckOptions>): Promise<Probe> {
   const head = await request(url, "HEAD", opts);
-  if (head.ok || head.reason === "timeout") return head;
+  if (head.ok) return head;
   return request(url, "GET", opts);
 }
 

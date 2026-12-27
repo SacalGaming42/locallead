@@ -27,7 +27,6 @@ import {
   type StepInput,
 } from "@/lib/cadence-meta";
 import {
-  CadenceError,
   cadenceOptions,
   cadenceOverview,
   createCadence,
@@ -77,18 +76,20 @@ import {
   updateView,
   type ViewOption,
 } from "@/lib/lists";
+import type { Result } from "@/lib/result";
 import { UserError, normalizeQuery, type LeadQuery, type ViewState } from "@/lib/views";
 import { ScrapeBlockedError } from "@/lib/scraper";
 import { MAX_CALL_SECONDS, OUTCOME_IDS } from "@/lib/outcomes";
 import { MAX_TASK_NOTE, TASK_PRIORITIES, TASK_TYPES } from "@/lib/task-meta";
 import {
-  TaskError,
   createTask,
   deleteTasks,
   ensureCallTasks,
   leadOpenTasks,
+  listTasks,
   rescheduleTasks,
   setTasksStatus,
+  type TaskRow,
 } from "@/lib/tasks";
 
 // Local-first single-user MVP: no auth layer yet. Inputs are still validated because
@@ -189,8 +190,6 @@ export async function getPlacesUsage(): Promise<MonthUsage> {
   return monthUsage();
 }
 
-export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
-
 /** UserError messages are shown to the user; anything else is logged and replaced by `fallback`. */
 async function result<T>(fn: () => Promise<T>, fallback: string): Promise<Result<T>> {
   try {
@@ -262,12 +261,24 @@ function assertIds(ids: unknown): asserts ids is string[] {
   ids.forEach(assertId);
 }
 
-/** Bulk action: move selected leads into the call queue. Each gets a call task due now (see ensureCallTasks). */
-export async function queueLeads(ids: string[]): Promise<{ queued: number; tasks: number }> {
+/** Statuses "Call queue" replaces with Queued. The others say how a conversation ended, so they are kept. */
+const QUEUEABLE: CrmStatus[] = ["NEW", "QUEUED", "CALLED_NO_ANSWER"];
+
+/**
+ * Bulk action: put selected leads in the call queue. Each gets a call task due now (see ensureCallTasks).
+ * Do-not-call leads are left out.
+ */
+export async function queueLeads(ids: string[]): Promise<{ queued: number; tasks: number; doNotCall: number }> {
   assertIds(ids);
-  const res = await prisma.lead.updateMany({ where: { id: { in: ids } }, data: { crmStatus: "QUEUED" } });
-  const tasks = await ensureCallTasks(ids);
-  return { queued: res.count, tasks };
+  const [callable, doNotCall] = await Promise.all([
+    prisma.lead.count({ where: { id: { in: ids }, doNotCall: false } }),
+    prisma.lead.count({ where: { id: { in: ids }, doNotCall: true } }),
+  ]);
+  await prisma.lead.updateMany({
+    where: { id: { in: ids }, doNotCall: false, crmStatus: { in: QUEUEABLE } },
+    data: { crmStatus: "QUEUED" },
+  });
+  return { queued: callable, tasks: await ensureCallTasks(ids), doNotCall };
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────
@@ -284,18 +295,21 @@ function parseDue(iso: unknown): Date {
 export async function addTask(
   leadId: string,
   input: { type: TaskType; dueAt: string; priority?: TaskPriority; note?: string | null },
-): Promise<Task> {
+): Promise<Result<Task>> {
   assertId(leadId);
   if (!TASK_TYPES.some((t) => t.id === input?.type)) throw new Error("Invalid task type");
   if (input.priority !== undefined && !TASK_PRIORITIES.includes(input.priority)) throw new Error("Invalid priority");
   if (input.note !== undefined && input.note !== null && (typeof input.note !== "string" || input.note.length > MAX_TASK_NOTE))
     throw new Error("Invalid note");
-  try {
-    return await createTask({ leadId, type: input.type, dueAt: parseDue(input.dueAt), priority: input.priority, note: input.note });
-  } catch (e) {
-    // TaskError messages are written for the user; anything else stays generic
-    throw new Error(e instanceof TaskError ? e.message : "Couldn't add task");
-  }
+  return result(
+    () => createTask({ leadId, type: input.type, dueAt: parseDue(input.dueAt), priority: input.priority, note: input.note }),
+    "Couldn't add task",
+  );
+}
+
+/** The Tasks page's rows again, after a change that can add or remove cadence step tasks. */
+export async function getTasks(): Promise<TaskRow[]> {
+  return listTasks();
 }
 
 export async function updateTasksStatus(ids: string[], status: TaskStatus): Promise<number> {
@@ -331,25 +345,18 @@ export async function saveLeadHours(leadId: string, hours: WeeklyHours | null): 
 }
 
 /** Read the lead's hours from its Google listing (Places API when a key is set, else the Maps page). */
-export async function fetchLeadHours(leadId: string): Promise<HoursResult & { found: boolean }> {
+export async function fetchLeadHours(leadId: string): Promise<Result<HoursResult & { found: boolean }>> {
   assertId(leadId);
-  try {
-    return await refreshLeadHours(leadId);
-  } catch (e) {
-    throw new Error(e instanceof ScrapeBlockedError ? e.message : "Couldn't read hours from Google Maps");
-  }
+  return result(async () => {
+    try {
+      return await refreshLeadHours(leadId);
+    } catch (e) {
+      throw e instanceof ScrapeBlockedError ? new UserError(e.message) : e;
+    }
+  }, "Couldn't read hours from Google Maps");
 }
 
 // ── Cadences ──────────────────────────────────────────────────────
-
-/** CadenceError messages are written for the user; anything else stays generic. */
-async function cadenceCall<T>(fn: () => Promise<T>, fallback: string): Promise<T> {
-  try {
-    return await fn();
-  } catch (e) {
-    throw new Error(e instanceof CadenceError ? e.message : fallback);
-  }
-}
 
 function optionalText(v: unknown, max: number, what: string): string | null {
   if (v === null || v === undefined) return null;
@@ -361,16 +368,16 @@ function parseCadenceInput(input: unknown): CadenceInput {
   const i = input as Partial<CadenceInput> | null;
   if (!i || typeof i !== "object") throw new Error("Invalid cadence");
   const name = typeof i.name === "string" ? i.name.trim() : "";
-  if (!name || name.length > MAX_CADENCE_NAME) throw new Error("Give the cadence a name (up to 80 characters)");
+  if (!name || name.length > MAX_CADENCE_NAME) throw new UserError("Give the cadence a name (up to 80 characters)");
   if (!Array.isArray(i.steps) || i.steps.length === 0 || i.steps.length > MAX_STEPS)
-    throw new Error(`A cadence needs 1 to ${MAX_STEPS} steps`);
+    throw new UserError(`A cadence needs 1 to ${MAX_STEPS} steps`);
   const ids = new Set<string>();
   const steps: StepInput[] = i.steps.map((raw) => {
     const st = raw as Partial<StepInput>;
     if (!st || !STEP_TYPES.some((t) => t.id === st.type)) throw new Error("Invalid step type");
     if (!TASK_PRIORITIES.includes(st.priority as TaskPriority)) throw new Error("Invalid step priority");
     if (!Number.isInteger(st.delayMinutes) || st.delayMinutes! < 0 || st.delayMinutes! > MAX_DELAY_MINUTES)
-      throw new Error("Step waits must be between 0 minutes and 90 days");
+      throw new UserError("Step waits must be between 0 minutes and 90 days");
     if (st.id !== undefined) {
       assertId(st.id);
       if (ids.has(st.id)) throw new Error("Invalid steps");
@@ -397,34 +404,40 @@ export async function getCadenceOverview(): Promise<CadenceDetail[]> {
 }
 
 /** Create (id null) or update a cadence with its steps. */
-export async function saveCadence(id: string | null, input: CadenceInput): Promise<Cadence> {
+export async function saveCadence(id: string | null, input: CadenceInput): Promise<Result<Cadence>> {
   if (id !== null) assertId(id);
-  const parsed = parseCadenceInput(input);
-  return cadenceCall(() => (id ? updateCadence(id, parsed) : createCadence(parsed)), "Couldn't save cadence");
+  return result(async () => {
+    const parsed = parseCadenceInput(input);
+    return id ? updateCadence(id, parsed) : createCadence(parsed);
+  }, "Couldn't save cadence");
 }
 
-export async function changeCadenceStatus(id: string, status: CadenceStatus): Promise<Cadence> {
+export async function changeCadenceStatus(id: string, status: CadenceStatus): Promise<Result<Cadence>> {
   assertId(id);
   if (!["ACTIVE", "PAUSED", "ARCHIVED"].includes(status)) throw new Error("Invalid cadence status");
-  return cadenceCall(() => setCadenceStatus(id, status), "Couldn't update cadence");
+  return result(() => setCadenceStatus(id, status), "Couldn't update cadence");
 }
 
-export async function removeCadence(id: string): Promise<void> {
+export async function removeCadence(id: string): Promise<Result<void>> {
   assertId(id);
-  return cadenceCall(() => deleteCadence(id), "Couldn't delete cadence");
+  return result(() => deleteCadence(id), "Couldn't delete cadence");
 }
 
 /** Bulk enrol from the Prospects table or the cockpit. Unsuitable leads are skipped and counted. */
-export async function enrolInCadence(cadenceId: string, leadIds: string[]): Promise<EnrolResult> {
+export async function enrolInCadence(cadenceId: string, leadIds: string[]): Promise<Result<EnrolResult>> {
   assertId(cadenceId);
   assertIds(leadIds);
-  return cadenceCall(() => enrolLeads(cadenceId, leadIds), "Couldn't add leads to the cadence");
+  return result(() => enrolLeads(cadenceId, leadIds), "Couldn't add leads to the cadence");
 }
 
-export async function updateLeadEnrollments(ids: string[], action: EnrollmentAction): Promise<number> {
+export async function updateLeadEnrollments(ids: string[], action: EnrollmentAction): Promise<Result<number>> {
   assertIds(ids);
   if (!["pause", "resume", "finish", "remove"].includes(action)) throw new Error("Invalid action");
-  return cadenceCall(() => updateEnrollments(ids, action), "Couldn't update enrollments");
+  return result(async () => {
+    const n = await updateEnrollments(ids, action);
+    if (n === 0) throw new UserError("Nothing changed: this cadence was already updated, or the lead is in another one. Reload to see where it stands.");
+    return n;
+  }, "Couldn't update enrollments");
 }
 
 export async function getLeadEnrollments(leadId: string): Promise<LeadEnrollment[]> {

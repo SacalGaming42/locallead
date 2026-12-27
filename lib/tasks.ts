@@ -4,10 +4,11 @@
  * Call tasks are snapped into the lead's opening hours when they are known (lib/hours.ts).
  */
 import type { Lead, Prisma, Task, TaskPriority, TaskStatus, TaskType } from "@prisma/client";
-import { cadenceAfterTasksDeleted, cadenceAfterTasksSettled, stepTasksBeingDeleted } from "./cadences";
+import { cadenceAfterTasksDeleted, cadenceAfterTasksReopened, cadenceAfterTasksSettled, stepTasksBeingDeleted } from "./cadences";
 import { prisma } from "./db";
 import { openState, parseStoredHours, snapCallTime } from "./hours";
-import { compareTasks, endOfDay } from "./task-meta";
+import { MAX_TASK_ROWS, compareTasks, endOfDay } from "./task-meta";
+import { UserError } from "./views";
 
 export type TaskRow = Task & {
   lead: Pick<
@@ -41,7 +42,7 @@ const ROW_INCLUDE = {
 
 type Tx = Prisma.TransactionClient;
 
-export class TaskError extends Error {}
+export class TaskError extends UserError {}
 
 export type NewTask = {
   leadId: string;
@@ -108,7 +109,7 @@ export async function reopenTasksSettledBy(tx: Tx, activityId: string): Promise<
   return r.count;
 }
 
-/** Done / skip / reopen by hand. Finishing a cadence step task schedules the cadence's next step. */
+/** Done / skip / reopen by hand. Finishing a cadence step task schedules the next step; reopening one goes back to it. */
 export async function setTasksStatus(ids: string[], status: TaskStatus): Promise<number> {
   const r = await prisma.task.updateMany({
     where: { id: { in: ids } },
@@ -117,7 +118,8 @@ export async function setTasksStatus(ids: string[], status: TaskStatus): Promise
         ? { status, completedAt: null, completedByActivityId: null }
         : { status, completedAt: new Date(), completedByActivityId: null },
   });
-  if (status !== "SCHEDULED") await cadenceAfterTasksSettled(ids);
+  if (status === "SCHEDULED") await cadenceAfterTasksReopened(ids);
+  else await cadenceAfterTasksSettled(ids);
   return r.count;
 }
 
@@ -141,6 +143,7 @@ export async function rescheduleTasks(ids: string[], dueAt: Date): Promise<numbe
     });
     count += r.count;
   }
+  await cadenceAfterTasksReopened(ids);
   return count;
 }
 
@@ -180,7 +183,7 @@ export async function listTasks(now = Date.now()): Promise<TaskRow[]> {
       OR: [{ status: "SCHEDULED" }, { completedAt: { gte: new Date(now - 14 * 86_400_000) } }],
     },
     orderBy: { dueAt: "asc" },
-    take: 2000,
+    take: MAX_TASK_ROWS,
     include: ROW_INCLUDE,
   });
 }

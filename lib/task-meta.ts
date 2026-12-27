@@ -20,6 +20,8 @@ export const PRIORITY_PILL: Record<TaskPriority, string> = {
 };
 
 export const MAX_TASK_NOTE = 500;
+/** Tasks the Tasks page loads, soonest due first. */
+export const MAX_TASK_ROWS = 2_000;
 
 export type DueGroup = "overdue" | "today" | "upcoming";
 

@@ -5,12 +5,14 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Lead } from "@prisma/client";
-import { leadsToCsv } from "../lib/leads";
+import { csvCell, leadsToCsv } from "../lib/leads";
 import { buildScript, qualificationHeadline, scriptToText } from "../lib/pitch";
 import { classifyWebsite, type WebsiteCheckResult } from "../lib/website-checker";
 import { canonicalMapsUrl } from "../lib/maps-url";
 import { parseLocation } from "../lib/ingest";
+import { refusal } from "../lib/request-guard";
 import { resolveCategory } from "../lib/scrape-presets";
+import { normalizeViewState } from "../lib/views";
 
 const lead: Lead = {
   id: "x",
@@ -188,12 +190,17 @@ async function classifierUnitTests() {
   await expectStatus("500 → BROKEN", "https://err.ro", { "https://err.ro/": { status: 500 }, "http://err.ro/": { status: 500 } }, "BROKEN");
   await expectStatus("DNS/network error → BROKEN", "https://nxdomain-xyz.ro", {}, "BROKEN");
   await expectStatus(
-    "https timeout → BROKEN without retrying http",
+    "https timeout → BROKEN after HEAD and GET, without retrying http",
     "https://slow.ro",
     { "https://slow.ro/": { fail: "timeout" } },
     "BROKEN",
-    (_, c) => [c.length === 1, "expected a single HEAD"],
+    (_, c) => [c.length === 2 && c.every((x) => x.includes("https://")), `calls: ${c.join(", ")}`],
   );
+  await expectStatus("HEAD hangs, GET answers → ACTIVE", "https://a.ro", { "HEAD https://a.ro/": { fail: "timeout" }, "GET https://a.ro/": {} }, "ACTIVE");
+  await expectStatus("host with a port, no scheme", "a.ro:8080/x", { "HEAD https://a.ro:8080/x": {} }, "ACTIVE");
+  await expectStatus("429 → the site is up", "https://a.ro", { "https://a.ro/": { status: 429 } }, "ACTIVE");
+  await expectStatus("403 from a known firewall → the site is up", "https://a.ro", { "https://a.ro/": { status: 403, headers: { "x-sucuri-id": "1" } } }, "ACTIVE");
+  await expectStatus("plain 403 → BROKEN", "https://a.ro", { "https://a.ro/": { status: 403 }, "http://a.ro/": { status: 403 } }, "BROKEN");
 }
 
 // ── classifyWebsite(): integration test against a real local HTTP server ──
@@ -253,6 +260,7 @@ function mapsUrlTests() {
   );
   check("cid links kept", canonicalMapsUrl("https://maps.google.com/?cid=123456789") === "https://maps.google.com/?cid=123456789");
   check("garbage → null", canonicalMapsUrl("not a url") === null);
+  check("stray % doesn't throw", canonicalMapsUrl("https://www.google.com/maps/place/50%/@1,2") !== undefined);
 }
 
 function locationTests() {
@@ -264,6 +272,10 @@ function locationTests() {
   eq("'Sector 6' text wins", parseLocation("Bd. Iuliu Maniu 7, Sector 6, București", "București"), { city: "Bucharest", neighborhood: "Sector 6" });
   eq("Ilfov town keeps its name", parseLocation("Strada Pipera 1, Voluntari 077190", "Pipera, București", "Pipera"), { city: "Voluntari", neighborhood: "Pipera" });
   eq("no address → fallback city + area", parseLocation(null, "Sector 2, București", "Sector 2"), { city: "Bucharest", neighborhood: "Sector 2" });
+  eq("city before postcode + country", parseLocation("Str. X 1, Cluj-Napoca 400114, Romania", "Cluj").city, "Cluj-Napoca");
+  eq("UK address", parseLocation("10 High St, London SW1A 1AA, UK", "London").city, "London");
+  eq("US address", parseLocation("100 Main St, Austin, TX 78701, USA", "Austin, TX").city, "Austin");
+  eq("US search without an address", parseLocation(null, "Austin, TX").city, "Austin");
 
   console.log("\n— resolveCategory —");
   eq("preset label → canonical", resolveCategory("Clinică Dentară"), { query: "clinică dentară", category: "Dental Clinic" });
@@ -271,7 +283,33 @@ function locationTests() {
   eq("free text → title case", resolveCategory("croitorie rapidă"), { query: "croitorie rapidă", category: "Croitorie Rapidă" });
 }
 
+function safetyTests() {
+  console.log("\n— CSV cells, saved columns, request guard —");
+  check("formula text is neutralised", csvCell("=1+1") === "'=1+1" && csvCell("@x") === "'@x" && csvCell("+cmd|x") === "'+cmd|x");
+  check("phones and numbers are untouched", csvCell("+40 21 555 0101") === "+40 21 555 0101" && csvCell(-3) === "-3");
+  const cols = normalizeViewState({ columns: ["businessName", "constructor", "toString", "phone"] }).columns;
+  check("inherited names are not columns", cols.join() === "businessName,phone", cols.join());
+
+  const h = (o: Record<string, string>) => new Headers(o);
+  const ok = (name: string, method: string, headers: Record<string, string>, allowed = "") =>
+    check(name, refusal(method, h(headers), allowed) === null, String(refusal(method, h(headers), allowed)));
+  const no = (name: string, method: string, headers: Record<string, string>) => check(name, refusal(method, h(headers), "") !== null, "was allowed");
+  ok("page on localhost", "GET", { host: "localhost:3000" });
+  ok("page on [::1]", "GET", { host: "[::1]:3000" });
+  ok("same-origin POST", "POST", { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000", "sec-fetch-site": "same-origin" });
+  ok("POST from a script (no Origin)", "POST", { host: "localhost:3000" });
+  ok("ALLOWED_HOSTS adds a name", "GET", { host: "leads.home:3000" }, "leads.home");
+  no("another host name (DNS rebinding)", "GET", { host: "evil.example:3000" });
+  no("LAN address", "GET", { host: "192.168.1.5:3000" });
+  no("no host", "GET", {});
+  no("POST from another site", "POST", { host: "localhost:3000", origin: "http://evil.example" });
+  no("POST from another local port", "POST", { host: "localhost:3000", origin: "http://localhost:4000" });
+  no("POST from an opaque origin", "POST", { host: "localhost:3000", origin: "null" });
+  no("cross-site POST without Origin", "POST", { host: "localhost:3000", "sec-fetch-site": "cross-site" });
+}
+
 async function main() {
+  safetyTests();
   locationTests();
   await classifierUnitTests();
   await classifierIntegrationTests();

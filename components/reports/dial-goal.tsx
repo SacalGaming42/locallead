@@ -48,7 +48,7 @@ export function DialGoal({ dialsToday, className }: { dialsToday: number; classN
 
   return (
     <div className={cn("flex min-w-56 flex-col justify-center gap-1 rounded-md border border-border px-3 py-2", className)}>
-      <div className="flex items-center justify-between gap-2 text-[11px] tracking-wide text-muted-foreground uppercase">
+      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-1">
           <Target className="size-3" /> Dials today
         </span>

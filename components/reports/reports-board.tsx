@@ -4,6 +4,8 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowDown, ArrowUp, BarChart3 } from "lucide-react";
 import { TopBar } from "@/components/dashboard/top-bar";
+import { Segmented } from "@/components/segmented";
+import { Stat, StatStrip } from "@/components/stats";
 import { Button } from "@/components/ui/button";
 import {
   CONVERSATION_MIN_SEC,
@@ -38,47 +40,6 @@ import { DialGoal } from "./dial-goal";
 
 /** Series colour (reference palette slot 1), stepped for light and dark. Text never uses it. */
 const BAR = "bg-[#257de0] dark:bg-[#338ced]";
-
-function Stat({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
-  return (
-    <div className="min-w-28 rounded-md border border-border px-3 py-2">
-      <div className="text-[11px] tracking-wide text-muted-foreground uppercase">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
-      {hint && <div className="text-[11px] text-muted-foreground">{hint}</div>}
-    </div>
-  );
-}
-
-function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  label,
-}: {
-  value: T;
-  options: { id: T; label: string }[];
-  onChange: (v: T) => void;
-  label: string;
-}) {
-  return (
-    <div className="flex rounded-md border border-border p-0.5" role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          aria-pressed={value === o.id}
-          onClick={() => onChange(o.id)}
-          className={cn(
-            "rounded px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground",
-            value === o.id && "bg-muted font-medium text-foreground",
-          )}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
 
 export function ReportsBoard({ data, now }: { data: ReportData; now: number }) {
   const [period, setPeriod] = useState<Period>("30");
@@ -118,14 +79,16 @@ export function ReportsBoard({ data, now }: { data: ReportData; now: number }) {
         ) : (
           <div className="space-y-5 p-4">
             {/* Effort */}
-            <div className={cn("flex flex-wrap gap-2", data.calls.length === 0 && "hidden")}>
-              <Stat label="Dials" value={totals.dials} hint={`${l.dialed} lead${l.dialed === 1 ? "" : "s"}`} />
-              <Stat label="Connects" value={totals.connects} hint={`${fmtRate(rate(totals.connects, totals.dials))} connect rate`} />
-              <Stat label="Conversations" value={totals.conversations} hint={`${fmtRate(rate(totals.conversations, totals.connects))} of connects`} />
-              <Stat label="Talk time" value={formatDuration(totals.talkSec)} />
-              <Stat label="Meetings" value={l.meeting} hint={`${fmtRate(rate(l.meeting, l.dialed))} of leads dialed`} />
-              <Stat label="Dials per meeting" value={l.meeting ? Math.round(totals.dials / l.meeting) : "—"} />
-              <DialGoal dialsToday={dialsToday} className="ml-auto" />
+            <div className={cn("flex flex-wrap items-stretch gap-3", data.calls.length === 0 && "hidden")}>
+              <StatStrip>
+                <Stat label="Dials" value={totals.dials} hint={`${l.dialed} lead${l.dialed === 1 ? "" : "s"}`} />
+                <Stat label="Connects" value={totals.connects} hint={`${fmtRate(rate(totals.connects, totals.dials))} connect rate`} />
+                <Stat label="Conversations" value={totals.conversations} hint={`${fmtRate(rate(totals.conversations, totals.connects))} of connects`} />
+                <Stat label="Talk time" value={formatDuration(totals.talkSec)} />
+                <Stat label="Meetings" value={l.meeting} hint={`${fmtRate(rate(l.meeting, l.dialed))} of leads dialed`} />
+                <Stat label="Dials per meeting" value={l.meeting ? Math.round(totals.dials / l.meeting) : "—"} />
+              </StatStrip>
+              <DialGoal dialsToday={dialsToday} className="max-sm:flex-1 lg:ml-auto" />
             </div>
 
             {data.calls.length > 0 && (
@@ -451,14 +414,14 @@ function PipelineSection({ stats }: { stats: PipelineStats }) {
           Open the pipeline
         </Link>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <StatStrip>
         <Stat label="Open pipeline" value={formatMoneyShort(stats.open.value)} hint={`${stats.open.count} open`} />
         <Stat label="Weighted" value={formatMoneyShort(stats.open.weighted)} hint="value × win chance" />
         <Stat label="Won" value={formatMoneyShort(stats.won.value)} hint={`${stats.won.count} in this period`} />
         <Stat label="Win rate" value={fmtRate(stats.winRate)} hint={`${stats.won.count} won · ${stats.lost.count} lost`} />
         <Stat label="Avg won deal" value={stats.avgWon === null ? "—" : formatMoney(stats.avgWon)} />
         <Stat label="Days to win" value={stats.avgDaysToWin ?? "—"} hint="created → won" />
-      </div>
+      </StatStrip>
       <div className="grid gap-5 xl:grid-cols-2">
         <div>
           <h3 className="mb-0.5 text-xs font-semibold">Open deals by stage</h3>

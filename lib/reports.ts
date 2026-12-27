@@ -21,7 +21,7 @@ export async function reportData(): Promise<ReportData> {
   const [calls, leads, enrollments, cadences, deals] = await Promise.all([
     prisma.activity.findMany({
       where: { type: "CALL" },
-      orderBy: { createdAt: "asc" },
+      orderBy: { createdAt: "desc" }, // over the limit, the oldest calls are the ones left out
       take: MAX_CALLS,
       select: { id: true, leadId: true, createdAt: true, outcome: true, connected: true, durationSec: true },
     }),
@@ -40,7 +40,7 @@ export async function reportData(): Promise<ReportData> {
   for (const e of enrollments) byLead.set(e.leadId, [...(byLead.get(e.leadId) ?? []), e]);
 
   return {
-    calls: calls.map((c) => {
+    calls: calls.reverse().map((c) => {
       const at = c.createdAt.getTime();
       // newest enrollment that covers the call (the exit call itself is stamped with finishedAt = call time)
       const e = byLead

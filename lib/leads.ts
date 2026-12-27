@@ -117,9 +117,14 @@ const CSV_COLUMNS: (keyof Lead)[] = [
   "googleMapsUrl",
 ];
 
-function csvCell(v: unknown): string {
+/**
+ * One CSV cell. Text that a spreadsheet would run as a formula gets a leading apostrophe (business names come
+ * from public listings); numbers and phone numbers ("+40 21…", "-3") can't do anything and stay as they are.
+ */
+export function csvCell(v: unknown): string {
   if (v === null || v === undefined) return "";
-  const s = v instanceof Date ? v.toISOString() : String(v);
+  let s = v instanceof Date ? v.toISOString() : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^[+-]?[\d\s().-]+$/.test(s)) s = `'${s}`;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

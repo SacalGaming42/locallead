@@ -8,7 +8,7 @@ import { prisma } from "./db";
 import { cadenceAfterCall, cadenceAfterStatusChange, cadenceAfterUndo, enrollmentsEndedBy, type CadenceEffect } from "./cadences";
 import { CONTACTED_STATUSES } from "./leads";
 import { snapCallTime } from "./hours";
-import { OUTCOME_BY_ID } from "./outcomes";
+import { MAX_CALL_ROWS, OUTCOME_BY_ID } from "./outcomes";
 import { reopenTasksSettledBy, settleTasksForCall } from "./tasks";
 
 export type LogCallInput = {
@@ -124,7 +124,8 @@ export async function changeStatus(leadId: string, status: CrmStatus): Promise<L
 
 /**
  * Remove an activity. If it is the lead's most recent activity, the lead's status goes back
- * to what it was before (this is "Undo"). Call-derived fields are recomputed from what remains.
+ * to what it was before (this is "Undo"). Fields this call had set are recomputed from the calls that remain;
+ * the rest stay, because the user may have set them by hand (Clear do-not-call, Mark OK) or imported them.
  */
 export async function removeActivity(activityId: string): Promise<{ lead: Lead; reverted: boolean }> {
   return prisma.$transaction(async (tx) => {
@@ -152,12 +153,13 @@ export async function removeActivity(activityId: string): Promise<{ lead: Lead; 
     const phoneWrong = lastWrong && (!lastConnect || lastWrong.createdAt > lastConnect.createdAt);
 
     const data: Prisma.LeadUpdateInput = {
-      lastOutcome: lastCall?.outcome ?? null,
-      phoneStatus: phoneWrong ? "WRONG" : lastConnect ? "VERIFIED" : "UNVERIFIED",
-      phoneVerifiedAt: phoneWrong ? null : (lastConnect?.createdAt ?? null),
-      doNotCall: calls.some((c) => c.outcome === "DO_NOT_CALL"),
+      ...(act.type === "CALL" ? { lastOutcome: lastCall?.outcome ?? null, lastContactedAt: lastCall?.createdAt ?? null } : {}),
     };
-    if (act.type === "CALL") data.lastContactedAt = lastCall?.createdAt ?? null;
+    if (act.type === "CALL" && (act.connected || act.outcome === "WRONG_NUMBER")) {
+      data.phoneStatus = phoneWrong ? "WRONG" : lastConnect ? "VERIFIED" : "UNVERIFIED";
+      data.phoneVerifiedAt = phoneWrong ? null : (lastConnect?.createdAt ?? null);
+    }
+    if (act.outcome === "DO_NOT_CALL" && !calls.some((c) => c.outcome === "DO_NOT_CALL")) data.doNotCall = false;
     if (reverted && act.fromStatus) data.crmStatus = act.fromStatus;
 
     const lead = await tx.lead.update({ where: { id: act.leadId }, data });
@@ -187,7 +189,7 @@ export async function leadActivity(leadId: string, take = 100): Promise<Activity
   });
 }
 
-export async function recentCalls(take = 2000): Promise<CallRow[]> {
+export async function recentCalls(take = MAX_CALL_ROWS): Promise<CallRow[]> {
   return prisma.activity.findMany({
     where: { type: "CALL" },
     orderBy: { createdAt: "desc" },

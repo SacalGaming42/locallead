@@ -21,7 +21,7 @@ import {
 import { formatDelay, splitDelay, type StepInput } from "../lib/cadence-meta";
 import { serializeHours, snapCallTime } from "../lib/hours";
 import { buildScript, scriptToText } from "../lib/pitch";
-import { deleteTasks, focusQueue, listTasks, setTasksStatus } from "../lib/tasks";
+import { deleteTasks, focusQueue, listTasks, rescheduleTasks, setTasksStatus } from "../lib/tasks";
 
 const PREFIX = "https://test.invalid/cadences/";
 const NAME = "Verify cadence";
@@ -260,6 +260,34 @@ async function main() {
   const rows = (await listTasks()).filter((t) => t.lead.businessName.startsWith("Cadence Test") && t.status === "SCHEDULED" && t.enrollment);
   check("task rows carry cadence name and step", rows.length > 0 && rows.every((t) => t.enrollment?.cadence.name === `${NAME} A2` && (t.cadenceStep?.position ?? 0) > 0));
   check("focus queue includes due cadence calls", (await focusQueue()).some((t) => t.leadId === k.id || t.leadId === f.id || t.leadId === j.id));
+
+  // ── reopening finished steps ─────────────────────────────────────
+  const redo = await createCadence({ name: `${NAME} C`, description: null, steps: STEPS });
+  const r1 = await lead("reopen");
+  await enrolLeads(redo.id, [r1.id]);
+  const stepTasks = (status: "SCHEDULED" | "COMPLETED") =>
+    prisma.task.findMany({ where: { leadId: r1.id, status }, include: { cadenceStep: true }, orderBy: { cadenceStep: { position: "asc" } } });
+  const enrollment = () => prisma.enrollment.findFirstOrThrow({ where: { leadId: r1.id } });
+  const firstTask = (await stepTasks("SCHEDULED"))[0];
+  await setTasksStatus([firstTask.id], "COMPLETED");
+  await setTasksStatus([firstTask.id], "SCHEDULED");
+  let openNow = await stepTasks("SCHEDULED");
+  check("reopening step 1 goes back to it, one open task", openNow.length === 1 && openNow[0].id === firstTask.id && (await enrollment()).currentStep === 1);
+  await setTasksStatus([firstTask.id], "COMPLETED");
+  await rescheduleTasks([firstTask.id], new Date(Date.now() + 86_400_000));
+  openNow = await stepTasks("SCHEDULED");
+  check("rescheduling a finished step does the same", openNow.length === 1 && openNow[0].id === firstTask.id && (await enrollment()).currentStep === 1);
+  for (let i = 0; i < STEPS.length; i++) await setTasksStatus([(await stepTasks("SCHEDULED"))[0].id], "COMPLETED");
+  check("all steps done → finished", (await enrollment()).status === "FINISHED");
+  const lastDone = (await stepTasks("COMPLETED")).at(-1)!;
+  await setTasksStatus([lastDone.id], "SCHEDULED");
+  const back = await enrollment();
+  check("reopening the last step restarts the cadence there", back.status === "ACTIVE" && back.currentStep === STEPS.length && back.finishedAt === null && back.exitReason === null);
+  await setCadenceStatus(redo.id, "ARCHIVED");
+  const reopened = (await stepTasks("COMPLETED"))[0];
+  await setTasksStatus([reopened.id], "SCHEDULED");
+  const plain = await prisma.task.findUniqueOrThrow({ where: { id: reopened.id } });
+  check("reopening in an archived cadence keeps an ordinary task", plain.status === "SCHEDULED" && plain.enrollmentId === null && plain.cadenceStepId === null);
 
   // ── archive ──────────────────────────────────────────────────────
   await setCadenceStatus(cad.id, "ARCHIVED");

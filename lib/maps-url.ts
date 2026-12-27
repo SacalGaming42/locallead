@@ -14,7 +14,10 @@ export function canonicalMapsUrl(href: string | null | undefined): string | null
   } catch {
     return null;
   }
-  const decoded = decodeURIComponent(u.pathname + u.search);
+  let decoded = u.pathname + u.search;
+  try {
+    decoded = decodeURIComponent(decoded);
+  } catch {} // a stray "%" in the listing's name: match on the raw text
 
   // 1. place_id (ChIJ… etc.) embedded as !19s<id> — same id the Places API returns
   const pid = decoded.match(/!19s([A-Za-z0-9_-]{16,})/)?.[1];

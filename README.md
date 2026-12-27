@@ -67,12 +67,12 @@ Open **http://localhost:3000**. New to Node or Git? The step-by-step guide is be
 
 ## 1. Install the tools (once)
 
-| | macOS | Windows |
-| --- | --- | --- |
-| **Node.js 22 LTS** (20.9 or newer) | Download the macOS installer from [nodejs.org](https://nodejs.org) | Download the Windows installer from [nodejs.org](https://nodejs.org) |
-| **Git** | Run `git --version` in Terminal; if it isn't installed, macOS offers to install it | [git-scm.com/download/win](https://git-scm.com/download/win) |
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| **Node.js 22 LTS** (20.9 or newer) | Download the macOS installer from [nodejs.org](https://nodejs.org) | Download the Windows installer from [nodejs.org](https://nodejs.org) | Follow [nodejs.org/en/download](https://nodejs.org/en/download); the version in your package manager may be too old |
+| **Git** | Run `git --version` in Terminal; if it isn't installed, macOS offers to install it | [git-scm.com/download/win](https://git-scm.com/download/win) | Your package manager, e.g. `sudo apt install git` |
 
-Check both work in a new Terminal (macOS) or PowerShell (Windows) window:
+Check both work in a new Terminal (macOS, Linux) or PowerShell (Windows) window:
 
 ```
 node -v
@@ -80,8 +80,6 @@ git --version
 ```
 
 ## 2. Get LocalLead and set it up
-
-The repository is private: ask the owner to add your GitHub account as a collaborator first.
 
 ```
 git clone https://github.com/SacalGaming42/locallead.git
@@ -133,6 +131,7 @@ Click **Find new leads**, type what (for example "dentist") and where (for examp
 
 - Everything is in `prisma/dev.db`. Back it up from the **Data** page: JSON backup, CSV of leads, or a copy of the database file.
 - **Import** on the Data page merges a backup into yours without overwriting anything, so you can share a list of leads with a friend.
+- LocalLead has no login, so it only answers on the computer it runs on: other devices on your network and other websites can't reach it. If you put it behind your own proxy with a password, list the host name in `ALLOWED_HOSTS` in `.env`.
 - Days, opening hours and "Open now" use the Bucharest time zone (`LEAD_TIME_ZONE` in `lib/hours.ts`).
 
 ## Troubleshooting
@@ -140,8 +139,8 @@ Click **Find new leads**, type what (for example "dentist") and where (for examp
 | Problem | Fix |
 | --- | --- |
 | `node: command not found` / `'node' is not recognized` | Install Node.js, then open a **new** terminal window. |
-| `Port 3000 is in use` | Something else is running on 3000. Close it, or run `npx next start -p 3001` after `npm run app` has built once. |
-| Lead finder says the browser is missing | `npx playwright install chromium` |
+| `Port 3000 is in use` | Something else is running on 3000. Close it, or run `npm run start -- -p 3001` after `npm run app` has built once, and open http://localhost:3001. |
+| Lead finder says the browser is missing | `npx playwright install chromium`. On Linux, `sudo npx playwright install-deps chromium` adds the system libraries it needs. |
 | macOS asks to install "command line developer tools" when you run `git` | Click **Install**, wait, then run the command again. |
 | Something looks wrong after an update | `npm run setup` again; it's safe. |
 
@@ -152,7 +151,7 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | Command | What it does |
 | --- | --- |
 | `npm run typecheck` / `npm run lint` | TypeScript / ESLint |
-| `npm run check:helpers` | unit checks (CSV, pitch script, website classifier) |
+| `npm run check:helpers` | unit checks (CSV, request guard, addresses, pitch script, website classifier) |
 | `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
 | `npm run websites:recheck` | re-check the website of every BROKEN lead (dry run; `-- --apply` to save) |
 | `npm run db:seed` | demo data; refuses if the database has leads (`SEED_FORCE=1` replaces everything) |

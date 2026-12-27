@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CallOutcome, CrmStatus, Lead, Task } from "@prisma/client";
-import { Crosshair, Download, ListMinus, ListPlus, ListTodo, Search, Workflow, X } from "lucide-react";
+import { Crosshair, Download, ListMinus, ListPlus, ListTodo, Radar, Search, SlidersHorizontal, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -38,6 +38,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { EXIT_LABEL, STEP_TYPE_LABEL, enrolSummary } from "@/lib/cadence-meta";
 import type { CadenceOption } from "@/lib/cadences";
 import { downloadExport } from "@/lib/download";
@@ -50,6 +51,7 @@ import { DEFAULT_FILTERS, FIRST_DIR, type Filters, type SortKey } from "@/lib/fi
 import { formatWhen, hoursInfo, parseStoredHours, snapToOpen } from "@/lib/hours";
 import { CRM_LABELS, STATUS_TABS, type StatusTab } from "@/lib/leads";
 import { OUTCOMES, OUTCOME_BY_ID, callbackPresets } from "@/lib/outcomes";
+import { unwrap } from "@/lib/result";
 import {
   DEFAULT_VIEW,
   MAX_LIST_NAME,
@@ -124,6 +126,7 @@ export function Dashboard({
   const [reloadTick, setReloadTick] = useState(0);
   const refresh = useCallback(() => setReloadTick((t) => t + 1), []);
 
+  const [filtersOpen, setFiltersOpen] = useState(false); // the filter panel of narrow windows
   const [scraperOpen, setScraperOpen] = useState(false);
   const [prompt, setPrompt] = useState<NamePrompt | null>(null);
   const [recentIds, setRecentIds] = useState<Set<string>>(new Set());
@@ -148,6 +151,17 @@ export function Dashboard({
     setTimer(IDLE_TIMER);
     setPickerPresets(null);
   }, []);
+
+  // Coming back to this page (Next keeps it mounted): the filters stay, the rows are read again, and a
+  // ?lead= link opens the lead it names.
+  const [seenPage, setSeenPage] = useState(initialPage);
+  if (seenPage !== initialPage) {
+    setSeenPage(initialPage);
+    setViews(initialViews);
+    setReloadTick((t) => t + 1);
+    setActivityKey((k) => k + 1);
+    if (initialActiveLead) setActive(initialActiveLead);
+  }
   const lastIndex = useRef(0);
   /** after a page change from J/K: which row of the new page to open */
   const pendingSelect = useRef<"first" | "last" | null>(null);
@@ -195,7 +209,7 @@ export function Dashboard({
         if (pick && res.rows.length) setActive(pick === "first" ? res.rows[0] : res.rows[res.rows.length - 1]);
       })
       .catch(() => {
-        if (my === seq.current) toast.error("Couldn't load leads", { description: "Is the dev server still running?" });
+        if (my === seq.current) toast.error("Couldn't load leads", { description: "Check that LocalLead is still running in its terminal window." });
       })
       .finally(() => {
         clearTimeout(t);
@@ -312,6 +326,7 @@ export function Dashboard({
     [replaceLead, bumpActivity, refresh],
   );
 
+  const logging = useRef(new Set<string>()); // leads with a call being saved: a second press must not log twice
   const logOutcome = useCallback(
     async (id: string, outcome: CallOutcome, callbackAt?: Date) => {
       const def = OUTCOME_BY_ID[outcome];
@@ -327,6 +342,8 @@ export function Dashboard({
         );
         return;
       }
+      if (logging.current.has(id)) return;
+      logging.current.add(id);
       const durationSec =
         timer.startedAt !== null ? Math.round((Date.now() - timer.startedAt) / 1000) : timer.stoppedSec;
       const before = findLead(id);
@@ -363,6 +380,8 @@ export function Dashboard({
       } catch {
         if (before) replaceLead(before);
         toast.error("Couldn't log call");
+      } finally {
+        logging.current.delete(id);
       }
     },
     [findLead, patchLeads, timer, replaceLead, bumpActivity, refresh, undo],
@@ -389,18 +408,24 @@ export function Dashboard({
   );
 
   const saveNotes = useCallback(
-    (id: string, notes: string) => mutate(id, { callNotes: notes }, () => saveCallNotes(id, notes), "Couldn't save notes"),
+    // not optimistic: the box keeps its own draft, and undoing a failed save would wipe it
+    (id: string, notes: string) => mutate(id, {}, () => saveCallNotes(id, notes), "Couldn't save notes"),
     [mutate],
   );
 
   async function queueSelected() {
     const ids = [...selected];
-    patchLeads(selected, (l) => ({ ...l, crmStatus: "QUEUED" }));
     try {
-      const { queued: n, tasks } = await queueLeads(ids);
-      toast.success(`${plural(n, "lead")} added to call queue`, {
-        description: tasks > 0 ? `${plural(tasks, "call task")} due now on the Tasks page` : undefined,
-      });
+      const { queued: n, tasks, doNotCall } = await queueLeads(ids);
+      const description =
+        [
+          tasks > 0 && `${plural(tasks, "call task")} due now on the Tasks page`,
+          doNotCall > 0 && `${plural(doNotCall, "do-not-call lead")} left out`,
+        ]
+          .filter(Boolean)
+          .join(" · ") || undefined;
+      if (n === 0) toast.warning("No leads added to call queue", { description });
+      else toast.success(`${plural(n, "lead")} in the call queue`, { description });
       setSelected(new Set());
     } catch {
       toast.error("Couldn't queue leads");
@@ -413,7 +438,7 @@ export function Dashboard({
     async (c: CadenceOption) => {
       const ids = [...selected];
       try {
-        const r = await enrolInCadence(c.id, ids);
+        const r = unwrap(await enrolInCadence(c.id, ids));
         const s = enrolSummary(r, c.name, Date.now());
         const description = [s.firstDueText, s.skippedText].filter(Boolean).join(" · ") || undefined;
         if (r.enrolled === 0) {
@@ -682,6 +707,7 @@ export function Dashboard({
   useEffect(() => {
     if (!activeId) return;
     function onKey(e: KeyboardEvent) {
+      if (e.repeat && !/^[jk]$/i.test(e.key)) return; // a held key logs one call, not many
       if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented) return;
       const el = e.target as HTMLElement | null;
       if (el?.closest('[role="listbox"], [role="menu"], [role="dialog"]')) return; // open popovers handle their own keys
@@ -728,6 +754,17 @@ export function Dashboard({
   }, [activeId, goTo, logOutcome, toggleTimer, pickerPresets, setActive]);
 
   const filtersDefault = JSON.stringify(view.filters) === JSON.stringify(DEFAULT_FILTERS);
+  const rail = {
+    filters: view.filters,
+    onChange: setFilters,
+    onReset: () => setFilters(DEFAULT_FILTERS),
+    isDefault: filtersDefault,
+    options: data.options,
+    counts: data.counts,
+    lists: data.lists,
+    onRenameList: renameListPrompt,
+    onDeleteList: deleteList,
+  };
   const position =
     activeIndex < 0
       ? null
@@ -747,17 +784,20 @@ export function Dashboard({
 
       <div className="flex min-h-0 flex-1">
         {!focusLeadIds && (
-          <FilterRail
-            filters={view.filters}
-            onChange={setFilters}
-            onReset={() => setFilters(DEFAULT_FILTERS)}
-            isDefault={filtersDefault}
-            options={data.options}
-            counts={data.counts}
-            lists={data.lists}
-            onRenameList={renameListPrompt}
-            onDeleteList={deleteList}
-          />
+          <>
+            <FilterRail {...rail} className="hidden xl:flex" />
+            <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+              <SheetContent side="left" showCloseButton={false} aria-describedby={undefined} className="data-[side=left]:w-72">
+                <SheetTitle className="sr-only">Filters</SheetTitle>
+                <FilterRail {...rail} className="min-h-0 w-full flex-1 border-r-0" />
+                <div className="border-t border-border p-3">
+                  <Button size="lg" className="w-full" onClick={() => setFiltersOpen(false)}>
+                    Show {plural(data.total, "lead")}
+                  </Button>
+                </div>
+              </SheetContent>
+            </Sheet>
+          </>
         )}
 
         <main className="flex min-w-0 flex-1 flex-col">
@@ -773,7 +813,7 @@ export function Dashboard({
           ) : (
             <>
               {/* Status tabs */}
-              <nav className="flex h-10 shrink-0 items-end gap-5 border-b border-border px-4" aria-label="CRM status">
+              <nav className="flex h-10 shrink-0 items-end gap-5 overflow-x-auto overflow-y-hidden border-b border-border px-4" aria-label="CRM status">
                 {STATUS_TABS.map((t) => (
                   <button
                     key={t.id}
@@ -781,7 +821,7 @@ export function Dashboard({
                     onClick={() => setTab(t.id)}
                     aria-current={view.tab === t.id ? "page" : undefined}
                     className={cn(
-                      "-mb-px flex h-10 items-center gap-1.5 border-b-2 border-transparent text-[13px] text-muted-foreground transition-colors hover:text-foreground",
+                      "flex h-10 shrink-0 items-center gap-1.5 border-b-2 border-transparent text-[13px] whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
                       view.tab === t.id && "border-blue-600 font-medium text-foreground",
                     )}
                   >
@@ -799,7 +839,10 @@ export function Dashboard({
               </nav>
 
               {/* Toolbar / bulk bar */}
-              <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
+              <div className="flex min-h-11 shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5">
+                <Button variant="outline" className="xl:hidden" onClick={() => setFiltersOpen(true)}>
+                  <SlidersHorizontal /> Filters
+                </Button>
                 <ViewsMenu
                   views={views}
                   activeId={activeViewId}
@@ -812,7 +855,7 @@ export function Dashboard({
                   onToggleDefault={toggleDefaultView}
                   onDelete={deleteView}
                 />
-                <div className="relative w-64">
+                <div className="relative order-last w-full sm:order-none sm:w-64">
                   <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     value={search}
@@ -825,7 +868,7 @@ export function Dashboard({
                 </div>
 
                 {selected.size > 0 ? (
-                  <div className="flex min-w-0 items-center gap-2 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2 rounded-md bg-blue-50 py-0.5 pr-0.5 pl-2.5 text-xs dark:bg-blue-500/10">
                     <span className="font-medium whitespace-nowrap text-blue-800 tabular-nums dark:text-blue-200">
                       {selected.size} selected
                     </span>
@@ -838,7 +881,7 @@ export function Dashboard({
                         Select all {data.total}
                       </button>
                     )}
-                    <Button size="sm" onClick={queueSelected} className="bg-blue-600 text-white hover:bg-blue-700">
+                    <Button size="sm" onClick={queueSelected}>
                       <ListTodo /> Call queue
                     </Button>
                     <DropdownMenu>
@@ -901,8 +944,8 @@ export function Dashboard({
 
                 <div className="ml-auto flex items-center gap-2">
                   <ColumnsMenu columns={view.columns} onChange={setColumns} />
-                  <Button variant="outline" onClick={exportCsv} disabled={data.total === 0 && selected.size === 0}>
-                    <Download /> Export CSV{selected.size > 0 ? ` (${selected.size})` : ""}
+                  <Button variant="outline" aria-label="Export CSV" onClick={exportCsv} disabled={data.total === 0 && selected.size === 0}>
+                    <Download /> <span className="hidden sm:inline">Export CSV</span>{selected.size > 0 ? ` (${selected.size})` : ""}
                   </Button>
                 </div>
               </div>
@@ -931,6 +974,23 @@ export function Dashboard({
                   <Button asChild variant="outline" size="sm">
                     <Link href="/tasks">Back to Tasks</Link>
                   </Button>
+                </div>
+              ) : data.dbTotal === 0 ? (
+                <div className="flex flex-col items-center gap-3 px-6 py-20 text-center text-sm text-muted-foreground">
+                  <p className="text-base font-medium text-foreground">No leads yet</p>
+                  <p className="max-w-sm">
+                    Pick a trade and a place. LocalLead lists the businesses there, checks their websites, and puts the ones
+                    worth calling first.
+                  </p>
+                  <Button size="lg" onClick={() => setScraperOpen(true)}>
+                    <Radar /> Find new leads
+                  </Button>
+                  <p className="text-xs">
+                    Moving from another computer?{" "}
+                    <Link href="/data" className="underline underline-offset-2 hover:text-foreground">
+                      Import a backup
+                    </Link>
+                  </p>
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-2 py-16 text-sm text-muted-foreground">
@@ -1005,7 +1065,7 @@ export function Dashboard({
 function FocusBanner({ done, total, onResume }: { done: number; total: number; onResume: () => void }) {
   const pct = total ? Math.round((done / total) * 100) : 0;
   return (
-    <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border bg-blue-50/60 px-4 dark:bg-blue-500/10">
+    <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-3 border-b border-border bg-blue-50/60 px-4 py-1.5 dark:bg-blue-500/10">
       <Crosshair className="size-4 text-blue-600" />
       <div className="flex flex-col">
         <span className="text-[13px] font-medium">Focus mode</span>
@@ -1018,7 +1078,7 @@ function FocusBanner({ done, total, onResume }: { done: number; total: number; o
         </span>
       </div>
       <div
-        className="h-1.5 w-48 overflow-hidden rounded-full bg-blue-100 dark:bg-blue-500/20"
+        className="hidden h-1.5 w-48 overflow-hidden sm:block rounded-full bg-blue-100 dark:bg-blue-500/20"
         role="progressbar"
         aria-valuenow={pct}
         aria-valuemin={0}
