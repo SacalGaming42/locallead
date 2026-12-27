@@ -1,7 +1,7 @@
 # Project: LocalLead (MVP)
 
 ## 1. Product Overview
-Build a local-first B2B lead generation and cold-calling web application inspired by modern sales-prospecting tools. 
+LocalLead is a local-first B2B lead generation and cold-calling web application inspired by modern sales-prospecting tools. 
 The app discovers local businesses via Google Maps and directory scraping that either **lack a website**, **only use a social media page (Facebook/Instagram) as their website**, or **have a broken/non-SSL website**, yet have strong local reviews indicating active cash flow.
 
 ## 2. Tech Stack (MVP)
@@ -11,23 +11,11 @@ The app discovers local businesses via Google Maps and directory scraping that e
   - Modular provider interface supporting **Google Places API (New)** AND/OR **Playwright headless browser** for Google Maps / local directory scraping.
   - Lightweight URL verifier (`fetch` / HTTP check) to detect dead links, SSL issues, or redirects to `facebook.com` / `instagram.com`.
 
-## 3. Database Schema (`Lead` Model)
-- `id`: UUID / Int
-- `businessName`: String
-- `category`: String (e.g., "Plumber", "Dental Clinic", "Auto Repair", "Salon")
-- `city` / `neighborhood`: String
-- `address`: String
-- `phone`: String (normalized for click-to-call `tel:`)
-- `googleMapsUrl`: String (unique constraint to prevent duplicates)
-- `websiteUrl`: String (nullable)
-- `websiteStatus`: Enum (`NONE`, `SOCIAL_ONLY`, `BROKEN`, `HTTP_NO_SSL`, `ACTIVE`)
-- `rating`: Float (nullable)
-- `reviewCount`: Int (default 0)
-- `opportunityScore`: Int (0-100 calculated on ingest)
-- `crmStatus`: Enum (`NEW`, `QUEUED`, `CALLED_NO_ANSWER`, `INTERESTED`, `MEETING_BOOKED`, `NOT_INTERESTED`)
-- `callNotes`: Text (nullable)
-- `lastContactedAt`: DateTime (nullable)
-- `createdAt`: DateTime
+## 3. Data model
+`prisma/schema.prisma` is the source of truth for models, fields and enums. What to know before changing it:
+- `Lead.phone` is stored in E.164 (`lib/phone.ts`). `Lead.googleMapsUrl` is unique. Ingest deduplicates on either one.
+- `Lead.opportunityScore` (0-100) is computed on ingest by `lib/scoring.ts`.
+- `Lead.doNotCall` leads are skipped by cadence call steps.
 
 ## 4. Core MVP Features
 
@@ -52,12 +40,10 @@ The app discovers local businesses via Google Maps and directory scraping that e
   - **Qualification Snapshot:** Why this lead is hot (e.g., "4.7★ with 84 reviews, but no website listed").
   - **Dynamic Cold Call Script:** Auto-populates variables into a pitch template:
     > *"Hi, is this [Business Name]? I noticed you guys have [Review Count] great reviews on Google for [Category] in [City], but when you click through, there's no website attached—customers just see a blank button..."*
-  - **Call Logger:** Quick 1-click disposition buttons (`No Answer`, `Callback Later`, `Interested - Send Demo`, `Not Interested`) + a Markdown/text notes box that auto-saves on blur.
+  - **Call Logger:** Quick 1-click disposition buttons (defined with their number-key shortcuts in `lib/outcomes.ts`) + a Markdown/text notes box that auto-saves on blur.
   - **"Next Lead in Queue" Button:** Shortcut (`J` / `K` or button) to immediately load the next filtered lead during a power-dialing session.
 
-## 5. Development Execution Plan
-Please execute this in phases and verify each step compiles before moving on:
-1. Initialize the Next.js + Tailwind + Prisma (SQLite) project and run the initial schema migration.
-2. Create a seed script with 25 realistic mock local businesses across 4 categories so we can immediately test the UI filters and sorting.
-3. Build the Prospecting Dashboard UI (Left filter rail + Top status tabs + Sortable Data Table + Slide-over Cold Call Drawer).
-4. Build the Scraper/Ingestion service (`lib/scraper.ts`) with a Playwright Google Maps scraper AND a Website Health Checker that classifies URLs into `NONE`, `SOCIAL_ONLY`, `BROKEN`, or `ACTIVE`.
+## 5. Working in this repo
+The MVP described above is built, and the app also has tasks, cadences, deals, reports and data import/export (see `app/`). Extend the existing code; do not scaffold the project again.
+
+After a change, run `npm run typecheck`. The other checks are under "For developers" in `README.md`.
