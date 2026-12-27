@@ -60,6 +60,8 @@ function cityFromAddress(address: string): string | null {
   const city = (parts.pop() ?? "")
     .replace(/\b[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}\b/, "") // UK postcode
     .replace(/\b[A-Z]{2,3}\s+\d{4}$/, "") // Australian state + postcode
+    .replace(/^\d{4}\s?[A-Z]{2}\s+(?=\S)/, "") // Dutch postcode
+    .replace(/^(\d{5}\s+\D+)\s[A-Z]{2}$/, "$1") // Italian province
     .replace(/\b\d{4,6}\b/g, "")
     .replace(/^jude[tț]ul\s+/i, "")
     .trim();

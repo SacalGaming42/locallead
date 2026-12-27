@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import type { ImportReport, Table } from "@/lib/backup";
 import type { DataSummary } from "@/lib/data-summary";
 import { downloadExport } from "@/lib/download";
+import { REGION } from "@/lib/region";
 import { DEFAULT_VIEW } from "@/lib/views";
 import {
   PLACES_PRICES_CHECKED,
@@ -298,6 +299,24 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
                 </div>
               </div>
             )}
+          </Card>
+
+          <Card title="Region" description="To change it, edit the LEAD_ settings in the .env file, then stop and start npm run app.">
+            <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
+              {(
+                [
+                  ["Country", REGION.countryName, "for phone numbers and searches"],
+                  ["Time zone", REGION.timeZone, "for opening hours and days"],
+                  ["Currency", REGION.currency, "for deals; existing amounts aren't converted"],
+                ] as const
+              ).map(([label, value, hint]) => (
+                <div key={label}>
+                  <dt className="text-muted-foreground">{label}</dt>
+                  <dd className="text-[13px] font-medium">{value}</dd>
+                  <dd className="text-[11px] text-muted-foreground">{hint}</dd>
+                </div>
+              ))}
+            </dl>
           </Card>
 
           <Card

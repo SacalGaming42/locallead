@@ -4,6 +4,7 @@
  * Server-only (uses fetch with redirects + timeouts).
  */
 import type { WebsiteStatus } from "@prisma/client";
+import { acceptLanguage } from "./region";
 
 /** Domains that are a profile on someone else's platform, not a real business website. */
 export const SOCIAL_DOMAINS = [
@@ -135,7 +136,7 @@ async function request(url: string, method: "HEAD" | "GET", opts: Required<Check
       headers: {
         "User-Agent": USER_AGENT,
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-        "Accept-Language": "ro-RO,ro;q=0.9,en;q=0.8",
+        "Accept-Language": acceptLanguage(),
       },
     });
     // don't download bodies we don't need

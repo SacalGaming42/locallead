@@ -4,6 +4,7 @@
  * and deletes them (and their deals) afterwards.
  * Run: npm run db:verify-deals
  */
+import "./pin-region"; // first
 import type { DealStage } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { exportBackup, importBackup } from "../lib/backup";

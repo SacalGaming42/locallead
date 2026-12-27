@@ -4,6 +4,7 @@
  * Website classification is stubbed so the test needs no network.
  * Run: npm run db:verify-ingest
  */
+import "./pin-region"; // first
 import type { WebsiteStatus } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { ingestResults } from "../lib/ingest";

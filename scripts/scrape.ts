@@ -3,12 +3,15 @@
  *   npm run scrape -- "instalator" "Sector 3, București" 5            # discover + ingest into SQLite
  *   npm run scrape -- "instalator" "Sector 3, București" 5 --dry-run  # discover only, print results
  */
+import { REGION } from "../lib/region";
+import { CATEGORY_PRESETS } from "../lib/scrape-presets";
 import { discoverLeads } from "../lib/scraper";
 
 async function main() {
   const args = process.argv.slice(2).filter((a) => !a.startsWith("--"));
   const dryRun = process.argv.includes("--dry-run");
-  const [query = "instalator", location = "București", max = "5"] = args;
+  const [query = CATEGORY_PRESETS[1].query, location = REGION.city, max = "5"] = args;
+  if (!location) throw new Error('Say where to look: npm run scrape -- "plumber" "Austin, TX" 5 --dry-run');
   const onProgress = (p: { phase: string; message: string }) => console.log(`  [${p.phase}] ${p.message}`);
 
   if (dryRun) {

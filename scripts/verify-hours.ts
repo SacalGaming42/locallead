@@ -3,6 +3,7 @@
  * Uses throwaway leads (googleMapsUrl under https://test.invalid/hours/) and deletes them afterwards.
  * Run: npm run db:verify-hours
  */
+import "./pin-region"; // first
 import type { WebsiteStatus } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { logCall } from "../lib/activity";

@@ -2,6 +2,7 @@
  * Helper checks: CSV export, pitch script, website classifier, Maps URL canonicalisation.
  * Run: npm run check:helpers
  */
+import "./pin-region"; // first
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Lead } from "@prisma/client";
@@ -10,6 +11,9 @@ import { buildScript, qualificationHeadline, scriptToText } from "../lib/pitch";
 import { classifyWebsite, type WebsiteCheckResult } from "../lib/website-checker";
 import { canonicalMapsUrl } from "../lib/maps-url";
 import { parseLocation } from "../lib/ingest";
+import { moneyFormat } from "../lib/deal-meta";
+import { formatPhone, normalizePhone } from "../lib/phone";
+import { regionEnv, resolveRegion, type RegionEnv } from "../lib/region";
 import { refusal } from "../lib/request-guard";
 import { resolveCategory } from "../lib/scrape-presets";
 import { normalizeViewState } from "../lib/views";
@@ -276,11 +280,68 @@ function locationTests() {
   eq("UK address", parseLocation("10 High St, London SW1A 1AA, UK", "London").city, "London");
   eq("US address", parseLocation("100 Main St, Austin, TX 78701, USA", "Austin, TX").city, "Austin");
   eq("US search without an address", parseLocation(null, "Austin, TX").city, "Austin");
+  eq("German address", parseLocation("Torstraße 1, 10119 Berlin, Germany", "Berlin").city, "Berlin");
+  eq("Dutch address", parseLocation("Damrak 1, 1012 LG Amsterdam, Netherlands", "Amsterdam").city, "Amsterdam");
+  eq("Italian address", parseLocation("Via Roma 1, 00184 Roma RM, Italy", "Rome").city, "Roma");
 
   console.log("\n— resolveCategory —");
   eq("preset label → canonical", resolveCategory("Clinică Dentară"), { query: "clinică dentară", category: "Dental Clinic" });
   eq("accent-insensitive preset", resolveCategory("service auto"), { query: "service auto", category: "Auto Repair" });
   eq("free text → title case", resolveCategory("croitorie rapidă"), { query: "croitorie rapidă", category: "Croitorie Rapidă" });
+}
+
+function regionTests() {
+  const eq = (name: string, got: unknown, want: unknown) =>
+    check(name, JSON.stringify(got) === JSON.stringify(want), `got ${JSON.stringify(got)}`);
+  const throws = (name: string, env: RegionEnv, mentions: string) => {
+    let message = "didn't throw";
+    try {
+      resolveRegion(env);
+    } catch (e) {
+      message = (e as Error).message;
+    }
+    check(name, message.includes(mentions) && message !== "didn't throw", message);
+  };
+
+  console.log("\n— region —");
+  const ro = resolveRegion({});
+  eq("nothing set → Bucharest", [ro.country, ro.timeZone, ro.currency, ro.language, ro.city, ro.areas.length], ["RO", "Europe/Bucharest", "EUR", "ro", "București", 7]);
+  eq("blank counts as not set", resolveRegion({ LEAD_COUNTRY: " ", LEAD_TIME_ZONE: "" }), ro);
+  const cluj = resolveRegion({ LEAD_CITY: "Cluj-Napoca" });
+  eq("another Romanian city drops the sectors", [cluj.city, cluj.areas], ["Cluj-Napoca", []]);
+  const de = resolveRegion({ LEAD_COUNTRY: "de" });
+  eq("Germany", [de.country, de.countryName, de.timeZone, de.currency, de.language, de.city, de.areas], ["DE", "Germany", "Europe/Berlin", "EUR", "en", "", []]);
+  eq("UK means GB", resolveRegion({ LEAD_COUNTRY: "UK" }).currency, "GBP");
+  const us = resolveRegion({ LEAD_COUNTRY: "US", LEAD_TIME_ZONE: "America/Chicago", LEAD_CITY: "Austin, TX", LEAD_AREAS: "Downtown, Hyde Park,, Downtown" });
+  eq("US with overrides", [us.timeZone, us.currency, us.city, us.areas], ["America/Chicago", "USD", "Austin, TX", ["Downtown", "Hyde Park"]]);
+  for (const r of [ro, cluj, de, us]) eq(`${r.country} survives the trip through next.config`, resolveRegion(regionEnv(r)), r);
+  throws("bad country", { LEAD_COUNTRY: "XX" }, "LEAD_COUNTRY");
+  throws("bad time zone", { LEAD_TIME_ZONE: "Mars/Base" }, "LEAD_TIME_ZONE");
+  throws("bad currency", { LEAD_CURRENCY: "euros" }, "LEAD_CURRENCY");
+  throws("no default currency", { LEAD_COUNTRY: "PE" }, "LEAD_CURRENCY");
+
+  console.log("\n— phones —");
+  eq("RO landline", normalizePhone("021 555 0101"), "+40215550101");
+  eq("RO, country code without +", normalizePhone("40 21 555 0101"), "+40215550101");
+  eq("RO, 00 prefix", normalizePhone("0040 21 555 0101"), "+40215550101");
+  eq("RO, +40 (0)", normalizePhone("+40 (0) 721 000 111"), "+40721000111");
+  eq("US", normalizePhone("(512) 555-0123", "US"), "+15125550123");
+  eq("US with a leading 1", normalizePhone("1-512-555-0123", "US"), "+15125550123");
+  eq("GB", normalizePhone("020 7946 0958", "GB"), "+442079460958");
+  eq("Italy keeps its 0", normalizePhone("06 6982 1234", "IT"), "+390669821234");
+  eq("too short: digits are kept", normalizePhone("0219", "RO"), "+40219");
+  eq("empty", [normalizePhone(""), normalizePhone(null), normalizePhone("n/a")], ["", "", ""]);
+  for (const p of ["+40215550101", "+15125550123", "+390669821234", "+40219"]) eq(`${p} is stable`, normalizePhone(p), p);
+  eq("display follows the number's country", ["+40215550101", "+40721000111", "+15125550123", "+442079460958"].map(formatPhone), ["+40 21 555 0101", "+40 721 000 111", "+1 512 555 0123", "+44 20 7946 0958"]);
+
+  console.log("\n— money —");
+  const [eur, usd, chf, inr] = ["EUR", "USD", "CHF", "INR"].map(moneyFormat);
+  eq("symbols", [eur.symbol, usd.symbol, chf.symbol, inr.symbol], ["€", "$", "CHF", "₹"]);
+  eq("full and short", [usd.full(1200), usd.short(950), usd.short(12_400), usd.short(1_200_000)], ["$1,200", "$950", "$12.4k", "$1.2M"]);
+  eq("a code keeps its space", chf.short(12_400).replace(/\s/, " "), "CHF 12.4k");
+  eq("typed amounts", ["", "900", "1,200", "1.200", "1 200", "€1,200", "1.200.000"].map(eur.parse), [0, 900, 1200, 1200, 1200, 1200, 1_200_000]);
+  eq("typed in other currencies", [usd.parse("$1,200"), usd.parse("1200 usd"), chf.parse("CHF 1'200"), inr.parse("1,00,000")], [1200, 1200, 1200, 100_000]);
+  eq("not whole amounts", ["900.50", "9k", "-5", "abc", "1,20", "99999999999"].map(eur.parse), [null, null, null, null, null, null]);
 }
 
 function safetyTests() {
@@ -311,6 +372,7 @@ function safetyTests() {
 async function main() {
   safetyTests();
   locationTests();
+  regionTests();
   await classifierUnitTests();
   await classifierIntegrationTests();
   mapsUrlTests();

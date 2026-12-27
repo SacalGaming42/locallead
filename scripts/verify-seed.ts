@@ -2,6 +2,7 @@
  * Phase 1/2 gate: verifies scoring rules and seeded data.
  * Run: npm run db:verify
  */
+import "./pin-region"; // first
 import { PrismaClient } from "@prisma/client";
 import { computeOpportunityScore, scoreTier, type ScoreInput } from "../lib/scoring";
 import { normalizePhone } from "../lib/phone";

@@ -12,6 +12,7 @@
 import type { Browser, Page } from "playwright";
 import { parseHoursRows, parseHoursSummary, type WeeklyHours } from "../hours";
 import { canonicalMapsUrl } from "../maps-url";
+import { REGION, acceptLanguage } from "../region";
 import { USER_AGENT } from "../website-checker";
 import { ScrapeBlockedError, type DiscoverOptions, type RawBusiness } from "../scraper";
 
@@ -300,16 +301,16 @@ export async function scrapeGoogleMaps(opts: DiscoverOptions): Promise<RawBusine
     opts.onProgress?.({ phase: "starting", message: "Launching headless Chromium…" });
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({
-      locale: "ro-RO",
-      timezoneId: "Europe/Bucharest",
+      locale: `${REGION.language}-${REGION.country}`,
+      timezoneId: REGION.timeZone,
       userAgent: USER_AGENT,
       viewport: { width: 1366, height: 900 },
-      extraHTTPHeaders: { "Accept-Language": "ro-RO,ro;q=0.9,en;q=0.8" },
+      extraHTTPHeaders: { "Accept-Language": acceptLanguage() },
     });
     const page = await context.newPage();
     page.setDefaultTimeout(NAV_TIMEOUT);
 
-    const searchUrl = `https://www.google.com/maps/search/${encodeURIComponent(`${opts.query} ${opts.location}`)}?hl=ro`;
+    const searchUrl = `https://www.google.com/maps/search/${encodeURIComponent(`${opts.query} ${opts.location}`)}?hl=${REGION.language}&gl=${REGION.country}`;
     opts.onProgress?.({ phase: "searching", message: `Searching Maps for “${opts.query} ${opts.location}”…` });
     await page.goto(searchUrl, { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
     await handleConsent(page);
@@ -380,11 +381,11 @@ export async function readListingsHours(
   try {
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({
-      locale: "ro-RO",
-      timezoneId: "Europe/Bucharest",
+      locale: `${REGION.language}-${REGION.country}`,
+      timezoneId: REGION.timeZone,
       userAgent: USER_AGENT,
       viewport: { width: 1366, height: 900 },
-      extraHTTPHeaders: { "Accept-Language": "ro-RO,ro;q=0.9,en;q=0.8" },
+      extraHTTPHeaders: { "Accept-Language": acceptLanguage() },
     });
     const page = await context.newPage();
     page.setDefaultTimeout(NAV_TIMEOUT);
@@ -394,7 +395,7 @@ export async function readListingsHours(
       let hours: WeeklyHours | null = null;
       try {
         const target = new URL(url);
-        target.searchParams.set("hl", "ro");
+        target.searchParams.set("hl", REGION.language);
         await page.goto(target.toString(), { waitUntil: "domcontentloaded", timeout: NAV_TIMEOUT });
         await handleConsent(page);
         await assertNotBlocked(page);

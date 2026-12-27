@@ -4,6 +4,7 @@
  * and deletes them afterwards.
  * Run: npm run db:verify-cadences
  */
+import "./pin-region"; // first
 import type { Lead } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { changeStatus, logCall, removeActivity } from "../lib/activity";

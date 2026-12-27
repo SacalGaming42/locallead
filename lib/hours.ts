@@ -7,11 +7,13 @@
  * A 24-hour day is [[0, 1440]]. A closed day is []. Times are wall-clock times in LEAD_TIME_ZONE.
  */
 
+import { REGION } from "./region";
+
 export type Range = [number, number];
 export type WeeklyHours = Range[][];
 
 /** Every lead is a local business in one market; hours are read in its time zone, not the viewer's. */
-export const LEAD_TIME_ZONE = "Europe/Bucharest";
+export const LEAD_TIME_ZONE = REGION.timeZone;
 
 const DAY = 1440;
 const MIN_MS = 60_000;

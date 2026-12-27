@@ -19,7 +19,8 @@ import {
   type MonthUsage,
 } from "@/lib/places-cost";
 import { WEBSITE_STATUSES, websiteLabel } from "@/lib/leads";
-import { AREA_PRESETS, CATEGORY_PRESETS, DEFAULT_CITY, MAX_LEADS_OPTIONS } from "@/lib/scrape-presets";
+import { REGION } from "@/lib/region";
+import { CATEGORY_PRESETS, MAX_LEADS_OPTIONS } from "@/lib/scrape-presets";
 import type { ScrapeSummary } from "@/lib/ingest";
 import type { ProviderId, ScrapeProgress } from "@/lib/scraper";
 import { WebsiteBadge } from "./badges";
@@ -88,7 +89,7 @@ export function ScraperDialog({
   onComplete: (summary: ScrapeSummary) => Promise<void> | void;
 }) {
   const [category, setCategory] = useState<string>(CATEGORY_PRESETS[0].label);
-  const [city, setCity] = useState(DEFAULT_CITY);
+  const [city, setCity] = useState(REGION.city);
   const [area, setArea] = useState<string | null>(null);
   const [maxResults, setMaxResults] = useState<number>(20);
   const [status, setStatus] = useState<Status>("idle");
@@ -214,7 +215,7 @@ export function ScraperDialog({
                 id="scrape-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="e.g. Clinică Dentară, Instalator, Croitorie…"
+                placeholder={`e.g. ${CATEGORY_PRESETS.slice(0, 3).map((p) => p.label).join(", ")}…`}
                 maxLength={80}
                 className="h-8"
               />
@@ -232,19 +233,22 @@ export function ScraperDialog({
                 id="scrape-city"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
+                placeholder="City, with the state or region if it helps"
                 maxLength={80}
                 className="h-8"
               />
-              <div className="flex flex-wrap gap-1.5 pt-0.5">
-                <Chip active={area === null} onClick={() => setArea(null)}>
-                  Whole city
-                </Chip>
-                {AREA_PRESETS.map((a) => (
-                  <Chip key={a} active={area === a} onClick={() => setArea(area === a ? null : a)}>
-                    {a}
+              {REGION.areas.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                  <Chip active={area === null} onClick={() => setArea(null)}>
+                    Whole city
                   </Chip>
-                ))}
-              </div>
+                  {REGION.areas.map((a) => (
+                    <Chip key={a} active={area === a} onClick={() => setArea(area === a ? null : a)}>
+                      {a}
+                    </Chip>
+                  ))}
+                </div>
+              )}
             </Field>
 
             <Field label="Max leads">
