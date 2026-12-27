@@ -3,6 +3,7 @@
  * Uses one throwaway lead (googleMapsUrl under https://test.invalid/) and deletes it afterwards.
  * Run: npm run db:verify-activity
  */
+import "./pin-region"; // first
 import { prisma } from "../lib/db";
 import { changeStatus, leadActivity, logCall, recentCalls, removeActivity, setLeadFlags } from "../lib/activity";
 import { OUTCOMES, callbackPresets } from "../lib/outcomes";

@@ -3,12 +3,11 @@
  *
  * A deal is a website build being sold to a lead. Open stages (Demo → Proposal → Negotiation)
  * carry a default win chance; WON / LOST are closed and stamped with closedAt.
- * Days are calendar days in the leads' time zone (Europe/Bucharest), same as Reports.
+ * Days are calendar days in the leads' time zone (LEAD_TIME_ZONE), same as Reports.
  */
 import type { DealStage } from "@prisma/client";
 import { addDays, dayKey, periodStart, type Period } from "./funnel";
-
-export const DEAL_CURRENCY = "EUR";
+import { REGION } from "./region";
 
 export type StageKind = "open" | "won" | "lost";
 
@@ -65,7 +64,8 @@ export function reasonLabel(stage: DealStage, id: string | null): string | null 
 }
 
 export const MAX_DEAL_NAME = 120;
-export const MAX_DEAL_AMOUNT = 10_000_000;
+/** High enough for currencies with small units; the column is a 32-bit integer. */
+export const MAX_DEAL_AMOUNT = 1_000_000_000;
 export const MAX_NEXT_STEP = 300;
 export const MAX_DEAL_NOTES = 5_000;
 export const MAX_CLOSE_NOTE = 500;
@@ -76,18 +76,42 @@ export function effectiveProbability(d: { stage: DealStage; probability: number 
   return d.probability ?? STAGE_BY_ID[d.stage].probability;
 }
 
-const moneyFmt = new Intl.NumberFormat("en-IE", { style: "currency", currency: DEAL_CURRENCY, maximumFractionDigits: 0 });
-export function formatMoney(n: number): string {
-  return moneyFmt.format(n);
+/** Amounts are whole units of one currency (LEAD_CURRENCY); changing it relabels amounts, it doesn't convert them. */
+export function moneyFormat(currency: string) {
+  const fmt = new Intl.NumberFormat("en-IE", { style: "currency", currency, currencyDisplay: "narrowSymbol", maximumFractionDigits: 0 });
+  // "€", "$", "CHF " (with its space)
+  const prefix = fmt.format(0).replace(/0$/, "");
+  const symbol = prefix.trim();
+  const full = (n: number) => fmt.format(n);
+  return {
+    symbol,
+    full,
+    /** For column headers and stat tiles: €950, €12.4k, €1.2M. */
+    short(n: number): string {
+      const a = Math.abs(n);
+      if (a < 10_000) return full(n);
+      if (a < 1_000_000) return `${prefix}${(n / 1000).toFixed(a < 100_000 ? 1 : 0).replace(/\.0$/, "")}k`;
+      return `${prefix}${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+    },
+    /**
+     * What someone typed → whole units, 0 when blank, null when it isn't a whole amount.
+     * "1,200", "1.200", "1 200", "1'200" and "1,00,000" are thousands; "900.50" is not 90050.
+     */
+    parse(text: string): number | null {
+      const typed = text.replace(symbol, "").replace(new RegExp(currency, "i"), "").replace(/[\s'’]/g, "");
+      if (typed === "") return 0;
+      if (!/^\d+$|^\d{1,3}([.,]\d{2,3})*[.,]\d{3}$/.test(typed)) return null;
+      const n = Number(typed.replace(/[.,]/g, ""));
+      return n <= MAX_DEAL_AMOUNT ? n : null;
+    },
+  };
 }
 
-/** Short form for column headers and stat tiles: €950, €12.4k, €1.2M. */
-export function formatMoneyShort(n: number): string {
-  const a = Math.abs(n);
-  if (a < 10_000) return formatMoney(n);
-  if (a < 1_000_000) return `€${(n / 1000).toFixed(a < 100_000 ? 1 : 0).replace(/\.0$/, "")}k`;
-  return `€${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-}
+const money = moneyFormat(REGION.currency);
+export const CURRENCY_SYMBOL = money.symbol;
+export const formatMoney = money.full;
+export const formatMoneyShort = money.short;
+export const parseMoney = money.parse;
 
 // ── dates: an expected close date is a calendar day, stored at 12:00 UTC ──
 
@@ -113,7 +137,7 @@ export function formatDay(d: Date | string, now: number): string {
   return date.getUTCFullYear() === new Date(now).getUTCFullYear() ? dayLabelFmt.format(date) : dayLabelYearFmt.format(date);
 }
 
-/** An open deal whose expected close day is before today (Europe/Bucharest). */
+/** An open deal whose expected close day is before today (LEAD_TIME_ZONE). */
 export function isOverdue(d: { stage: DealStage; closeDate: Date | string | null }, now: number): boolean {
   return isOpenStage(d.stage) && d.closeDate !== null && toDateInput(d.closeDate) < dayKey(now);
 }

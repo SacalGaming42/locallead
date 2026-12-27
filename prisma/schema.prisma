@@ -306,7 +306,7 @@ model Deal {
   leadId         String
   lead           Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
   name           String
-  /// whole euros
+  /// whole units of LEAD_CURRENCY (lib/region.ts)
   amount         Int       @default(0)
   stage          DealStage @default(DEMO)
   /// win chance in percent; null = the stage's default (lib/deal-meta.ts)

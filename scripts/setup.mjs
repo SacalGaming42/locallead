@@ -5,12 +5,13 @@
  *
  *   npm run setup                 install, create / update the database, download the scraper's browser
  *   npm run setup -- --demo       …and add 25 demo businesses (only into an empty database)
+ *   npm run setup -- --country=US …and set where your leads are (saved in .env as LEAD_COUNTRY)
  *   npm run setup -- --no-browser skip the ~150 MB Chromium download (Places API users)
  *
  * Plain Node, no dependencies: it runs before node_modules exists.
  */
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,6 +42,12 @@ if (major < MIN_NODE[0] || (major === MIN_NODE[0] && minor < MIN_NODE[1])) {
   console.error(`✗ LocalLead needs Node.js ${MIN_NODE.join(".")} or newer; this is ${process.versions.node}. Install the LTS from https://nodejs.org and try again.`);
   process.exit(1);
 }
+const countryArg = process.argv.slice(2).find((a) => a.startsWith("--country"));
+const country = countryArg?.split("=")[1]?.trim().toUpperCase();
+if (countryArg && !/^[A-Z]{2}$/.test(country ?? "")) {
+  console.error("✗ Use a two-letter country code, for example: npm run setup -- --country=US");
+  process.exit(1);
+}
 console.log(`LocalLead setup · Node ${process.versions.node} · ${process.platform}/${process.arch}`);
 
 // 2. Settings file
@@ -50,6 +57,13 @@ if (existsSync(env)) console.log("  .env already exists, left as is");
 else {
   copyFileSync(join(root, ".env.example"), env);
   console.log("  created .env from .env.example");
+}
+if (country) {
+  const text = readFileSync(env, "utf8");
+  const line = `LEAD_COUNTRY="${country}"`;
+  const active = /^[ \t]*LEAD_COUNTRY[ \t]*=.*$/m;
+  writeFileSync(env, active.test(text) ? text.replace(active, line) : `${text.replace(/\s*$/, "")}\n\n${line}\n`);
+  console.log(`  set ${line}`);
 }
 
 // 3. Packages (exact versions from package-lock.json)

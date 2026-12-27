@@ -106,7 +106,7 @@ export function parseDealInput(raw: unknown): Omit<Prisma.DealUncheckedCreateInp
   if (!name) throw new UserError("Give the deal a name");
 
   if (typeof i.amount !== "number" || !Number.isInteger(i.amount) || i.amount < 0 || i.amount > MAX_DEAL_AMOUNT)
-    throw new UserError("Amount must be a whole number of euros");
+    throw new UserError("Amount must be a whole number");
 
   let probability: number | null = null;
   if (i.probability !== null && i.probability !== undefined) {

@@ -6,6 +6,7 @@
 import { recordUsage } from "../api-usage";
 import { hoursFromPlacesPeriods, type PlacesPeriod } from "../hours";
 import { placeIdUrl } from "../maps-url";
+import { REGION } from "../region";
 import type { DiscoverOptions, RawBusiness } from "../scraper";
 
 const ENDPOINT = "https://places.googleapis.com/v1/places:searchText";
@@ -54,8 +55,8 @@ export async function searchPlaces(opts: DiscoverOptions, apiKey: string): Promi
       },
       body: JSON.stringify({
         textQuery: `${opts.query} ${opts.location}`,
-        languageCode: "ro",
-        regionCode: "RO",
+        languageCode: REGION.language,
+        regionCode: REGION.country,
         pageSize: Math.min(20, opts.maxResults - out.length),
         ...(pageToken ? { pageToken } : {}),
       }),

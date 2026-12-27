@@ -34,6 +34,7 @@ import {
   type PipelineStats,
 } from "@/lib/deal-meta";
 import { formatDuration } from "@/lib/outcomes";
+import { REGION } from "@/lib/region";
 import type { ReportData } from "@/lib/reports";
 import { cn } from "@/lib/utils";
 import { DialGoal } from "./dial-goal";
@@ -62,7 +63,7 @@ export function ReportsBoard({ data, now }: { data: ReportData; now: number }) {
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
         <Segmented value={period} options={PERIODS} onChange={setPeriod} label="Period" />
         <span className="text-xs text-muted-foreground">
-          Days in Europe/Bucharest · a conversation is a connect of {CONVERSATION_MIN_SEC}s+ or one that ended in callback, interested,
+          Days in {REGION.timeZone} · a conversation is a connect of {CONVERSATION_MIN_SEC}s+ or one that ended in callback, interested,
           meeting or not interested
         </span>
       </div>

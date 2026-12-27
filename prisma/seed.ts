@@ -3,6 +3,7 @@
  * All names, addresses, phone numbers and URLs are fictional test data.
  * Only runs on an empty database (or with SEED_FORCE=1): it wipes leads, calls, tasks and cadences, then inserts.
  */
+import "../scripts/pin-region"; // first
 import { PrismaClient, type CallOutcome, type CrmStatus, type WebsiteStatus } from "@prisma/client";
 import { computeOpportunityScore } from "../lib/scoring";
 import { normalizePhone } from "../lib/phone";

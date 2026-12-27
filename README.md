@@ -95,6 +95,28 @@ Want something to click around in first? Add 25 made-up demo businesses (only wo
 npm run setup -- --demo
 ```
 
+### Not in Romania?
+
+LocalLead starts out set up for Bucharest. Pass your two-letter country code to setup:
+
+```
+npm run setup -- --country=US
+```
+
+That sets how phone numbers are read, the time zone for opening hours, the deal currency and the search language. You can change each one, and add your city and area shortcuts, with the `LEAD_` settings in the `.env` file:
+
+```
+LEAD_COUNTRY="US"
+LEAD_TIME_ZONE="America/Chicago"
+LEAD_CITY="Austin, TX"
+LEAD_AREAS="Downtown, East Austin, Hyde Park"
+```
+
+- Restart `npm run app` after a change. The **Data** page shows the settings in use.
+- All leads share one time zone. In a country with several, LocalLead uses your computer's unless you set one.
+- Changing the currency relabels existing deals; it doesn't convert the amounts.
+- The demo businesses are always in Bucharest.
+
 ## 3. Run it
 
 ```
@@ -132,7 +154,7 @@ Click **Find new leads**, type what (for example "dentist") and where (for examp
 - Everything is in `prisma/dev.db`. Back it up from the **Data** page: JSON backup, CSV of leads, or a copy of the database file.
 - **Import** on the Data page merges a backup into yours without overwriting anything, so you can share a list of leads with a friend.
 - LocalLead has no login, so it only answers on the computer it runs on: other devices on your network and other websites can't reach it. If you put it behind your own proxy with a password, list the host name in `ALLOWED_HOSTS` in `.env`.
-- Days, opening hours and "Open now" use the Bucharest time zone (`LEAD_TIME_ZONE` in `lib/hours.ts`).
+- Days, opening hours and "Open now" use the time zone of your [region](#not-in-romania), not the one your browser is in.
 
 ## Troubleshooting
 
@@ -151,7 +173,7 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | Command | What it does |
 | --- | --- |
 | `npm run typecheck` / `npm run lint` | TypeScript / ESLint |
-| `npm run check:helpers` | unit checks (CSV, request guard, addresses, pitch script, website classifier) |
+| `npm run check:helpers` | unit checks (CSV, request guard, addresses, region, phone and money formats, pitch script, website classifier) |
 | `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
 | `npm run websites:recheck` | re-check the website of every BROKEN lead (dry run; `-- --apply` to save) |
 | `npm run db:seed` | demo data; refuses if the database has leads (`SEED_FORCE=1` replaces everything) |

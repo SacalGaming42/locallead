@@ -4,7 +4,7 @@
  * Call-level numbers (dials, connects, conversations, talk time) measure effort.
  * The funnel itself counts leads, so every stage is a subset of the one before:
  * dialed ⊇ reached ⊇ had a conversation ⊇ interested (incl. meetings) ⊇ meeting booked.
- * Days are calendar days in the leads' time zone (Europe/Bucharest), same as opening hours.
+ * Days are calendar days in the leads' time zone (LEAD_TIME_ZONE), same as opening hours.
  */
 import type { CallOutcome, WebsiteStatus } from "@prisma/client";
 import { LEAD_TIME_ZONE, localParts } from "./hours";

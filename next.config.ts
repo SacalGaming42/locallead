@@ -1,7 +1,9 @@
 import type { NextConfig } from "next";
+import { REGION, regionEnv } from "./lib/region";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // LEAD_* from .env, checked and with defaults filled in, for the server and the browser alike
+  env: regionEnv(REGION),
   cacheComponents: true,
   partialPrefetching: true,
   // headless browser stays a real Node dependency, never bundled

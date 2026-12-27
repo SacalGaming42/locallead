@@ -4,6 +4,7 @@
  * and deletes them afterwards.
  * Run: npm run db:verify-funnel
  */
+import "./pin-region"; // first
 import type { CallOutcome } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { logCall } from "../lib/activity";

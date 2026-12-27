@@ -13,6 +13,7 @@ The app discovers local businesses via Google Maps and directory scraping that e
 
 ## 3. Data model
 `prisma/schema.prisma` is the source of truth for models, fields and enums. What to know before changing it:
+- Country, time zone, currency and area shortcuts come from `lib/region.ts` (`LEAD_*` in `.env`, default Bucharest). Never hard-code them.
 - `Lead.phone` is stored in E.164 (`lib/phone.ts`). `Lead.googleMapsUrl` is unique. Ingest deduplicates on either one.
 - `Lead.opportunityScore` (0-100) is computed on ingest by `lib/scoring.ts`.
 - `Lead.doNotCall` leads are skipped by cadence call steps.

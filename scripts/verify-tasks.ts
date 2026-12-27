@@ -3,6 +3,7 @@
  * Uses throwaway leads (googleMapsUrl under https://test.invalid/tasks/) and deletes them afterwards.
  * Run: npm run db:verify-tasks
  */
+import "./pin-region"; // first
 import { prisma } from "../lib/db";
 import { logCall, removeActivity } from "../lib/activity";
 import {

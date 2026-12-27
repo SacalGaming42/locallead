@@ -11,15 +11,16 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  CURRENCY_SYMBOL,
   DEAL_STAGES,
   MAX_CLOSE_NOTE,
-  MAX_DEAL_AMOUNT,
   MAX_DEAL_NAME,
   MAX_DEAL_NOTES,
   MAX_NEXT_STEP,
   STAGE_BY_ID,
   defaultDealName,
   isClosedStage,
+  parseMoney,
   reasonsFor,
   toDateInput,
 } from "@/lib/deal-meta";
@@ -171,10 +172,8 @@ function DealForm({
     e.preventDefault();
     if (busy) return;
     if (!lead) return setError("Pick the business this deal is with");
-    // "1,200", "1.200" and "1 200" are thousands; "900.50" is not 90050
-    const typed = amountText.replace(/[\s€]/g, "");
-    const amount = typed === "" ? 0 : /^\d+$|^\d{1,3}([.,]\d{3})+$/.test(typed) ? Number(typed.replace(/[.,]/g, "")) : NaN;
-    if (!Number.isInteger(amount) || amount < 0 || amount > MAX_DEAL_AMOUNT) return setError("Amount must be a whole number of euros");
+    const amount = parseMoney(amountText);
+    if (amount === null) return setError("Amount must be a whole number");
     const probability = probText.trim() === "" ? null : Number(probText);
     if (probability !== null && (!Number.isInteger(probability) || probability < 0 || probability > 100))
       return setError("Win chance must be between 0 and 100%");
@@ -230,7 +229,7 @@ function DealForm({
               <Input id="deal-name" value={v.name} onChange={(e) => set("name", e.target.value)} maxLength={MAX_DEAL_NAME} className="h-8" autoFocus={!editing} />
             </Field>
           </div>
-          <Field label="Amount (€)" htmlFor="deal-amount">
+          <Field label={`Amount (${CURRENCY_SYMBOL})`} htmlFor="deal-amount">
             <Input
               id="deal-amount"
               inputMode="numeric"

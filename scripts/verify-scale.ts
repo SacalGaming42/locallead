@@ -8,6 +8,7 @@
  * database: against prisma/dev.db it refuses unless SCALE_TEST_OK=1.
  * Run: npm run db:verify-scale
  */
+import "./pin-region"; // first
 import type { CrmStatus, WebsiteStatus } from "@prisma/client";
 import { prisma } from "../lib/db";
 import { logCall } from "../lib/activity";
