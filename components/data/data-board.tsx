@@ -2,13 +2,16 @@
 
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, Database, FileJson, FileSpreadsheet, Loader2, Upload } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Database, ExternalLink, FileJson, FileSpreadsheet, Loader2, Upload } from "lucide-react";
 import { toast } from "sonner";
+import { unblockListing } from "@/app/actions";
 import { TopBar } from "@/components/dashboard/top-bar";
 import { Button } from "@/components/ui/button";
 import type { ImportReport, Table } from "@/lib/backup";
 import type { DataSummary } from "@/lib/data-summary";
+import type { BlockedRow } from "@/lib/delete-leads";
 import { downloadExport } from "@/lib/download";
+import { formatPhone } from "@/lib/phone";
 import { REGION } from "@/lib/region";
 import { DEFAULT_VIEW } from "@/lib/views";
 import {
@@ -151,6 +154,74 @@ function DoNotCallNote({ report }: { report: ImportReport }) {
         <p key={l as string}>{l}</p>
       ))}
     </div>
+  );
+}
+
+/** Businesses deleted as do-not-call. Only their phone and Maps link are stored, so there is no name to show. */
+function BlockedList({ blocked }: { blocked: DataSummary["blocked"] }) {
+  const router = useRouter();
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  async function onUnblock(b: BlockedRow) {
+    const what = b.phone ? formatPhone(b.phone) : "this business";
+    if (
+      !window.confirm(
+        `Unblock ${what}? It asked not to be called. After this, a new search or import can add it again as a lead you can call.`,
+      )
+    )
+      return;
+    setBusyId(b.id);
+    const r = await unblockListing(b.id).catch(() => null);
+    setBusyId(null);
+    if (!r?.ok) {
+      toast.error(r ? r.error : "Couldn't unblock");
+      return;
+    }
+    toast.success(`Unblocked ${what}`, {
+      description: r.value > 1 ? `${r.value} entries with this phone number removed` : undefined,
+    });
+    router.refresh();
+  }
+
+  if (blocked.total === 0)
+    return <p className="text-xs text-muted-foreground">Nothing blocked. Deleting a lead marked do-not-call adds it here.</p>;
+  return (
+    <>
+      <ul className="max-h-72 divide-y divide-border overflow-y-auto" aria-label="Blocked businesses">
+        {blocked.rows.map((b) => (
+          <li key={b.id} className="flex items-center gap-3 py-1.5 text-xs">
+            <span className="min-w-0 flex-1 truncate">
+              {b.phone ? <span className="font-mono">{formatPhone(b.phone)}</span> : <span className="text-muted-foreground">No phone</span>}
+            </span>
+            <span className="hidden text-muted-foreground tabular-nums sm:inline">
+              {new Date(b.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: REGION.timeZone })}
+            </span>
+            <a
+              href={b.googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+            >
+              <ExternalLink className="size-3" /> Google Maps
+            </a>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busyId !== null}
+              onClick={() => onUnblock(b)}
+              aria-label={`Unblock ${b.phone ? formatPhone(b.phone) : "business without a phone"}`}
+            >
+              {busyId === b.id && <Loader2 className="animate-spin" />} Unblock
+            </Button>
+          </li>
+        ))}
+      </ul>
+      {blocked.total > blocked.rows.length && (
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          Showing the newest {blocked.rows.length} of {blocked.total}.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -320,6 +391,13 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
                 </div>
               </div>
             )}
+          </Card>
+
+          <Card
+            title={`Blocked businesses${summary.blocked.total ? ` (${summary.blocked.total})` : ""}`}
+            description="Leads you deleted while they were marked do-not-call. Searches and imports won't add them again. Only the phone number and Maps link are kept."
+          >
+            <BlockedList blocked={summary.blocked} />
           </Card>
 
           <Card title="Region" description="To change it, edit the LEAD_ settings in the .env file, then stop and start npm run app.">

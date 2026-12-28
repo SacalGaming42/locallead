@@ -44,7 +44,7 @@ import {
   type LeadEnrollment,
 } from "@/lib/cadences";
 import { DEAL_STAGE_IDS } from "@/lib/deal-meta";
-import { deleteLeads } from "@/lib/delete-leads";
+import { deleteLeads, unblock } from "@/lib/delete-leads";
 import {
   createDeal,
   deleteDeal,
@@ -286,6 +286,12 @@ export async function queueLeads(ids: string[]): Promise<{ queued: number; tasks
 export async function removeLeads(ids: string[]): Promise<Result<{ deleted: number; blocked: number }>> {
   assertIds(ids);
   return result(() => deleteLeads(ids), "Couldn't delete; nothing was removed");
+}
+
+/** Let a business deleted as do-not-call be added again. Returns how many blocks were removed. */
+export async function unblockListing(id: string): Promise<Result<number>> {
+  assertId(id);
+  return result(() => unblock(id), "Couldn't unblock; nothing was changed");
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────

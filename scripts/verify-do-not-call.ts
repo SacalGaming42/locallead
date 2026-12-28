@@ -7,7 +7,7 @@ import "./pin-region"; // first
 import { prisma } from "../lib/db";
 import { BACKUP_FORMAT, exportBackup, importBackup } from "../lib/backup";
 import { createCadence, enrolLeads } from "../lib/cadences";
-import { deleteLeads } from "../lib/delete-leads";
+import { deleteLeads, listBlocked, unblock } from "../lib/delete-leads";
 import { ingestResults } from "../lib/ingest";
 import type { RawBusiness } from "../lib/scraper";
 import { ensureCallTasks } from "../lib/tasks";
@@ -98,6 +98,18 @@ async function main() {
   check("a backup carries blocks, and marks the same phone here", blocks.length === 2 && r.added.blockedListings === 2 && (await at("a-here"))!.doNotCall, r);
   r = await run([], { blockedListings: blocks });
   check("importing them twice adds nothing", r.added.blockedListings === 0 && r.doNotCall === 0, r);
+  // ── unblock ───────────────────────────────────────────────────
+  await prisma.blockedListing.create({ data: { googleMapsUrl: PREFIX + "b-twin", phone: "+40215559902" } });
+  await prisma.blockedListing.createMany({ data: ["n1", "n2"].map((k) => ({ googleMapsUrl: PREFIX + k, phone: "" })) });
+  const list = await listBlocked();
+  const row = (key: string) => list.rows.find((x) => x.googleMapsUrl === PREFIX + key)!;
+  check("the list shows blocked businesses", list.total >= 5 && !!row("a") && !!row("b-twin"), list.total);
+  check("unblocking takes every block with that phone, and no other", (await unblock(row("b-twin").id)) === 2 && (await listBlocked()).total === list.total - 2);
+  s = await search(listing("b", "+40215559902"));
+  check("after unblocking, a search can add it again", s.inserted === 1 && s.blocked === 0, s);
+  check("without a phone, only that one is unblocked", (await unblock(row("n1").id)) === 1 && (await search(listing("n2", null))).blocked === 1);
+  check("unblocking twice is harmless", (await unblock(row("n1").id)) === 0);
+
   check("do-not-call leads get no call tasks", (await ensureCallTasks([(await at("a-here"))!.id])) === 0);
 
   console.log(failures ? `\n${failures} FAILED` : "\nALL DO-NOT-CALL CHECKS PASSED");

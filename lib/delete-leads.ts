@@ -37,3 +37,26 @@ export async function isBlocked({ googleMapsUrl, phoneE164 }: { googleMapsUrl: s
   });
   return block !== null;
 }
+
+export type BlockedRow = { id: string; googleMapsUrl: string; phone: string; createdAt: Date };
+export const MAX_BLOCKED_ROWS = 1_000;
+
+/** Blocked businesses, newest first (at most MAX_BLOCKED_ROWS), and how many there are in all. */
+export async function listBlocked(): Promise<{ rows: BlockedRow[]; total: number }> {
+  const [rows, total] = await Promise.all([
+    prisma.blockedListing.findMany({ orderBy: [{ createdAt: "desc" }, { id: "asc" }], take: MAX_BLOCKED_ROWS }),
+    prisma.blockedListing.count(),
+  ]);
+  return { rows, total };
+}
+
+/**
+ * Lets a blocked business be added again. Blocks with the same phone go too: any one of them would still keep the
+ * number out. Returns how many blocks were removed (0 when it was already gone).
+ */
+export async function unblock(id: string): Promise<number> {
+  const block = await prisma.blockedListing.findUnique({ where: { id }, select: { phone: true } });
+  if (!block) return 0;
+  const r = await prisma.blockedListing.deleteMany({ where: { OR: [{ id }, ...(block.phone ? [{ phone: block.phone }] : [])] } });
+  return r.count;
+}
