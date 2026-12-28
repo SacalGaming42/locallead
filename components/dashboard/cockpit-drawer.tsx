@@ -71,6 +71,7 @@ type Props = {
   onRemoveActivity: (activityId: string) => void;
   onClearDnc: () => void;
   onPhoneOk: () => void;
+  onDelete: () => void;
   /** focus mode: the drawer is working through the task queue */
   focus?: boolean;
   onTasksLoaded?: (leadId: string, tasks: Task[]) => void;
@@ -360,6 +361,7 @@ export function CockpitDrawer({
   onRemoveActivity,
   onClearDnc,
   onPhoneOk,
+  onDelete,
   focus = false,
   onTasksLoaded,
   hours,
@@ -660,6 +662,12 @@ export function CockpitDrawer({
         {/* History */}
         <section className="px-5 py-4">
           <ActivityTimeline leadId={lead.id} activityKey={activityKey} onRemove={onRemoveActivity} />
+        </section>
+
+        <section className="border-t border-border px-5 py-3">
+          <Button variant="destructive" onClick={onDelete}>
+            <Trash2 /> Delete lead…
+          </Button>
         </section>
       </div>
 

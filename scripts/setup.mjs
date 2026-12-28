@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * One-command setup for macOS, Windows and Linux. Safe to re-run after every `git pull`:
- * it never deletes data, only adds what is missing.
+ * it never deletes your data, only adds what is missing, and copies the database before an update changes it.
  *
  *   npm run setup                 install, create / update the database, download the scraper's browser
  *   npm run setup -- --demo       …and add 25 demo businesses (only into an empty database)
@@ -72,6 +72,15 @@ run("npm install --no-audit --no-fund");
 
 // 4. Database: creates prisma/dev.db on first run, applies new migrations after an update
 step("Database");
+// imported here, not at the top: it needs the packages installed above
+const { backupBeforeUpdate } = await import("./backup-db.mjs");
+try {
+  const copy = backupBeforeUpdate();
+  if (copy) console.log(`  this update changes the database; saved a copy first: ${copy}`);
+} catch (e) {
+  console.error(`\n✗ Setup stopped before touching your data: ${e.message}\n  Free some disk space or close whatever is using the file, then run npm run setup again.`);
+  process.exit(1);
+}
 run("npx prisma migrate deploy");
 run("npx prisma generate");
 

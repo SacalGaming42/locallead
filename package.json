@@ -21,6 +21,7 @@
     "db:verify": "tsx scripts/verify-seed.ts",
     "db:studio": "prisma studio",
     "check:helpers": "tsx scripts/check-helpers.ts",
+    "check:backup": "node scripts/verify-setup-backup.mjs",
     "scrape": "tsx --env-file=.env scripts/scrape.ts",
     "db:verify-ingest": "tsx scripts/verify-ingest.ts",
     "db:verify-activity": "tsx scripts/verify-activity.ts",
@@ -29,6 +30,7 @@
     "db:verify-cadences": "tsx scripts/verify-cadences.ts",
     "db:verify-funnel": "tsx scripts/verify-funnel.ts",
     "db:verify-scale": "tsx scripts/verify-scale.ts",
+    "db:verify-dnc": "tsx scripts/verify-do-not-call.ts",
     "db:verify-deals": "tsx scripts/verify-deals.ts",
     "hours:fetch": "tsx --env-file=.env scripts/fetch-hours.ts",
     "websites:recheck": "tsx --env-file=.env scripts/recheck-websites.ts"

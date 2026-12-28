@@ -351,6 +351,23 @@ export function ScraperDialog({
                   <span className="text-xs text-muted-foreground">No listings processed</span>
                 )}
               </div>
+              {noWebsiteAnywhere(summary) && (
+                <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+                  None of these {summary.breakdownByStatus.NONE} listings showed a website, which is unusual. Google may have
+                  changed its page: open a few on Google Maps before you call.
+                </p>
+              )}
+              {summary.unread > 0 && (
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {summary.unread} skipped because the listing didn&apos;t load fully, so its website is unknown. Search again
+                  to pick {summary.unread === 1 ? "it" : "them"} up.
+                </p>
+              )}
+              {summary.blocked > 0 && (
+                <p className="mt-2 text-[11px] text-muted-foreground">
+                  {summary.blocked} skipped because you deleted {summary.blocked === 1 ? "it" : "them"} as do-not-call.
+                </p>
+              )}
               {summary.breakdownByStatus.ACTIVE + summary.breakdownByStatus.HTTP_NO_SSL > 0 && (
                 <p className="mt-2 text-[11px] text-muted-foreground">
                   {websiteLabel("ACTIVE", null)} and No-SSL leads are hidden by the default website filter.
@@ -370,6 +387,12 @@ export function ScraperDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Ten or more listings and not one website: more likely a misread page than a town without websites. */
+function noWebsiteAnywhere(s: ScrapeSummary): boolean {
+  const total = Object.values(s.breakdownByStatus).reduce((a, b) => a + b, 0);
+  return total >= 10 && s.breakdownByStatus.NONE === total;
 }
 
 /** What this search will cost on the Places API, before it runs. */

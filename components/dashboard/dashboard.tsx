@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { CallOutcome, CrmStatus, Lead, Task } from "@prisma/client";
-import { Crosshair, Download, ListMinus, ListPlus, ListTodo, Radar, Search, SlidersHorizontal, Workflow, X } from "lucide-react";
+import { Crosshair, Download, ListMinus, ListPlus, ListTodo, Radar, Search, SlidersHorizontal, Trash2, Workflow, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,7 @@ import {
   queueLeads,
   removeLeadActivity,
   removeLeadList,
+  removeLeads,
   removeLeadsFromList,
   removeView,
   renameLeadList,
@@ -466,6 +467,40 @@ export function Dashboard({
     },
     [patchLeads, bumpActivity, refresh],
   );
+
+  async function deleteForGood(ids: string[], name?: string) {
+    const what = name ? `“${name}”` : plural(ids.length, "lead");
+    const its = ids.length === 1 ? "its" : "their";
+    if (
+      !window.confirm(
+        `Delete ${what}, with ${its} calls, notes, tasks and deals? This can't be undone.\n\n` +
+          "A business marked do-not-call won't be added again: LocalLead keeps only its phone number and Maps link to recognise it. " +
+          "Any other can come back in a new search.",
+      )
+    )
+      return;
+    const r = await removeLeads(ids).catch(() => null);
+    if (!r?.ok) {
+      toast.error(r ? r.error : "Couldn't delete");
+      return;
+    }
+    const gone = new Set(ids);
+    setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))));
+    setData((d) => ({ ...d, rows: d.rows.filter((l) => !gone.has(l.id)) }));
+    const left = focusRows.filter((l) => !gone.has(l.id));
+    setFocusRows(left);
+    if (focusLeadIds) setFocusDone((prev) => new Set([...prev, ...ids.filter((id) => focusLeadIds.includes(id))]));
+    if (activeId && gone.has(activeId)) {
+      // focus mode goes on with the next lead that still has work; the table just closes the cockpit
+      const at = focusRows.findIndex((l) => l.id === activeId);
+      const order = [...focusRows.slice(at + 1), ...focusRows.slice(0, Math.max(0, at))];
+      setActive((focusLeadIds && order.find((l) => !gone.has(l.id) && !focusDone.has(l.id))) || null);
+    }
+    toast.success(`${plural(r.value.deleted, "lead")} deleted`, {
+      description: r.value.blocked > 0 ? `${r.value.blocked} do-not-call: won't be added again` : undefined,
+    });
+    refresh();
+  }
 
   async function onScrapeComplete(summary: ScrapeSummary) {
     setRecentIds(new Set([...summary.insertedIds, ...summary.updatedIds]));
@@ -936,6 +971,9 @@ export function Dashboard({
                         </p>
                       </DropdownMenuContent>
                     </DropdownMenu>
+                    <Button size="sm" variant="destructive" onClick={() => deleteForGood([...selected])}>
+                      <Trash2 /> Delete
+                    </Button>
                     <Button size="icon-sm" variant="ghost" onClick={() => setSelected(new Set())} aria-label="Clear selection">
                       <X />
                     </Button>
@@ -1045,6 +1083,7 @@ export function Dashboard({
           onRemoveActivity={undo}
           onClearDnc={() => flag(() => clearDoNotCall(activeLead.id), "Do-not-call cleared")}
           onPhoneOk={() => flag(() => markPhoneOk(activeLead.id), "Phone marked OK")}
+          onDelete={() => deleteForGood([activeLead.id], activeLead.businessName)}
           focus={!!focusLeadIds && activeIndex >= 0}
           onTasksLoaded={onTasksLoaded}
           hours={hours.get(activeLead.id)}

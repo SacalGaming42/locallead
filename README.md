@@ -136,6 +136,8 @@ npm run setup
 
 Setup is safe to re-run: it applies database updates and keeps your leads, calls, tasks and deals.
 
+When an update changes the database, setup first saves a copy in `prisma/backups/` (the 5 newest are kept). To go back to one, stop LocalLead and copy it over `prisma/dev.db`.
+
 ## Finding leads
 
 Click **Find new leads**, type what (for example "dentist") and where (for example "Sector 1, Bucharest").
@@ -152,9 +154,16 @@ Click **Find new leads**, type what (for example "dentist") and where (for examp
 ## Your data
 
 - Everything is in `prisma/dev.db`. Back it up from the **Data** page: JSON backup, CSV of leads, or a copy of the database file.
-- **Import** on the Data page merges a backup into yours without overwriting anything, so you can share a list of leads with a friend.
+- **Import** on the Data page merges a backup into yours without overwriting anything, so you can share a list of leads with a friend. The one thing it changes on leads you already have is do-not-call: if the file marks a business or phone number that way, yours is marked too.
+- **Delete** leads from the cockpit (at the bottom) or select them in the table. Their calls, notes, tasks and deals go too, and it can't be undone. Backups you made earlier still contain them.
 - LocalLead has no login, so it only answers on the computer it runs on: other devices on your network and other websites can't reach it. If you put it behind your own proxy with a password, list the host name in `ALLOWED_HOSTS` in `.env`.
 - Days, opening hours and "Open now" use the time zone of your [region](#not-in-romania), not the one your browser is in.
+
+## Before you call
+
+- Rules on cold calls and on keeping business contact details differ by country. Check yours, including any national do-not-call register; LocalLead doesn't look numbers up in one.
+- When someone asks not to be called again, log **Do not call**. The lead stays blocked from calls, queues and cadence calls.
+- When someone asks you to erase their details, delete the lead. If it was marked do-not-call, LocalLead keeps just its phone number and Maps link, so a later search or import can't add it back.
 
 ## Troubleshooting
 
@@ -174,7 +183,8 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | --- | --- |
 | `npm run typecheck` / `npm run lint` | TypeScript / ESLint |
 | `npm run check:helpers` | unit checks (CSV, request guard, addresses, region, phone and money formats, pitch script, website classifier) |
-| `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
+| `npm run check:backup` | the copy setup makes before a database update (uses a throwaway database) |
+| `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `dnc`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
 | `npm run websites:recheck` | re-check the website of every BROKEN lead (dry run; `-- --apply` to save) |
 | `npm run db:seed` | demo data; refuses if the database has leads (`SEED_FORCE=1` replaces everything) |
 

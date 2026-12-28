@@ -2,9 +2,11 @@
  * Own your data: a full JSON backup of everything LocalLead stores, and importing one back.
  *
  * Import merges into the current database and never overwrites:
- *  - leads match on googleMapsUrl. A lead that is already here keeps its own status, notes and
+ *  - leads match on googleMapsUrl, then on phone. A lead that is already here keeps its own status, notes and
  *    history; the backup's calls, tasks, cadence enrolments and deals for it are skipped (two histories
  *    can't be merged without breaking the one-open-step-per-enrolment rule). It can still join lists.
+ *  - do-not-call is the exception: it carries over from the file to every lead with that Maps URL or phone,
+ *    and is never cleared. Do-not-call businesses deleted here (or in the file) are not added again.
  *  - everything else matches on id (lists and views also on name) and is only added when missing.
  * Importing the same file twice adds nothing the second time. A dry run reports the same counts
  * without writing. Server-only.
@@ -27,7 +29,9 @@ import {
   WebsiteStatus,
   type Prisma,
 } from "@prisma/client";
+import { markDoNotCall } from "./activity";
 import { prisma } from "./db";
+import { normalizePhone } from "./phone";
 import { normalizeViewState } from "./views";
 
 export const BACKUP_FORMAT = "locallead-backup";
@@ -45,6 +49,7 @@ const TABLES = [
   "savedViews",
   "apiUsage",
   "deals",
+  "blockedListings",
 ] as const;
 export type Table = (typeof TABLES)[number];
 
@@ -57,7 +62,7 @@ export type Backup = {
 };
 
 export async function exportBackup(): Promise<Backup> {
-  const [leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage, deals] =
+  const [leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage, deals, blockedListings] =
     await Promise.all([
       prisma.lead.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.activity.findMany({ orderBy: { createdAt: "asc" } }),
@@ -70,8 +75,11 @@ export async function exportBackup(): Promise<Backup> {
       prisma.savedView.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.apiUsage.findMany({ orderBy: { createdAt: "asc" } }),
       prisma.deal.findMany({ orderBy: { createdAt: "asc" } }),
+      prisma.blockedListing.findMany({ orderBy: { createdAt: "asc" } }),
     ]);
-  const data = { leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage, deals };
+  const data = {
+    leads, activities, cadences, cadenceSteps, enrollments, tasks, lists, listItems, savedViews, apiUsage, deals, blockedListings,
+  };
   return {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
@@ -223,6 +231,7 @@ const SPECS: Record<Table, Spec> = {
     createdAt: date,
     updatedAt: date,
   },
+  blockedListings: { id, googleMapsUrl: webUrl, phone: str(40), createdAt: date },
 };
 
 /** Fields added in later versions may be missing from older backups: these defaults fill them. */
@@ -263,8 +272,12 @@ export type ImportReport = {
   added: Record<Table, number>;
   /** rows in the file that were already here (or belong to a lead that was), per table */
   skipped: Record<Table, number>;
-  /** leads in the file that matched one already here by Maps URL */
+  /** leads in the file that matched one already here, by Maps URL or phone */
   leadsMatched: number;
+  /** leads this import marks do-not-call: the file says so for the same Maps URL or phone */
+  doNotCall: number;
+  /** leads left out because they were deleted as do-not-call */
+  blocked: number;
 };
 
 type Row = Record<string, unknown>;
@@ -275,8 +288,8 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
   const added = zero();
   const skipped = zero();
 
-  const [leads, activities, cadences, steps, enrollments, tasks, lists, items, views, usage, deals] = await Promise.all([
-    prisma.lead.findMany({ select: { id: true, googleMapsUrl: true } }),
+  const [leads, activities, cadences, steps, enrollments, tasks, lists, items, views, usage, deals, blocks] = await Promise.all([
+    prisma.lead.findMany({ select: { id: true, googleMapsUrl: true, phone: true, doNotCall: true } }),
     prisma.activity.findMany({ select: { id: true } }),
     prisma.cadence.findMany({ select: { id: true } }),
     prisma.cadenceStep.findMany({ select: { id: true } }),
@@ -287,21 +300,46 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
     prisma.savedView.findMany({ select: { id: true, name: true, isDefault: true } }),
     prisma.apiUsage.findMany({ select: { id: true } }),
     prisma.deal.findMany({ select: { id: true } }),
+    prisma.blockedListing.findMany({ select: { id: true, googleMapsUrl: true, phone: true } }),
   ]);
   const ids = (xs: { id: string }[]) => new Set(xs.map((x) => x.id));
 
-  // Leads: by Maps URL; new ones keep their id unless it's taken
+  // phones are compared (and stored) in E.164, whatever the file has
+  for (const r of [...file.leads, ...file.blockedListings]) r.phone = normalizePhone(r.phone as string);
+
+  // What the file says must not be called, by Maps URL and by phone
+  const fileDnc = [...file.leads.filter((l) => l.doNotCall), ...file.blockedListings];
+  const dncUrls = new Set(fileDnc.map((r) => r.googleMapsUrl as string));
+  const dncPhones = new Set(fileDnc.map((r) => r.phone as string).filter(Boolean));
+  const isDnc = (l: { googleMapsUrl: unknown; phone: unknown }) =>
+    dncUrls.has(l.googleMapsUrl as string) || dncPhones.has(l.phone as string);
+  const markDnc = leads.filter((l) => !l.doNotCall && isDnc(l)).map((l) => l.id);
+
+  // Deleted as do-not-call, here or in the file: never added again
+  const allBlocks = [...blocks, ...file.blockedListings];
+  const blockedUrls = new Set(allBlocks.map((b) => b.googleMapsUrl as string));
+  const blockedPhones = new Set(allBlocks.map((b) => b.phone as string).filter(Boolean));
+  let blocked = 0;
+
+  // Leads: by Maps URL, then by phone; new ones keep their id unless it's taken. Two leads of the file that share
+  // a phone are both kept, so restoring a backup gives back everything that was in it.
   const byUrl = new Map(leads.map((l) => [l.googleMapsUrl, l.id]));
+  const byPhone = new Map(leads.filter((l) => l.phone).map((l) => [l.phone, l.id]));
   const leadIds = ids(leads);
   const leadMap = new Map<string, string>(); // file id → id here
   const newLeads = new Set<string>(); // ids here of leads added now
   const leadRows: Row[] = [];
   let leadsMatched = 0;
   for (const l of file.leads) {
-    const here = byUrl.get(l.googleMapsUrl as string);
+    const here = byUrl.get(l.googleMapsUrl as string) ?? byPhone.get(l.phone as string);
     if (here) {
       leadMap.set(l.id as string, here);
       leadsMatched++;
+      skipped.leads++;
+      continue;
+    }
+    if (blockedUrls.has(l.googleMapsUrl as string) || blockedPhones.has(l.phone as string)) {
+      blocked++;
       skipped.leads++;
       continue;
     }
@@ -310,6 +348,7 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
     leadIds.add(newId);
     byUrl.set(l.googleMapsUrl as string, newId);
     newLeads.add(newId);
+    if (!l.doNotCall && isDnc(l as { googleMapsUrl: unknown; phone: unknown })) markDnc.push(newId);
     leadRows.push({ ...l, id: newId });
   }
   added.leads = leadRows.length;
@@ -429,6 +468,16 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
 
   const dealRows = forNewLeads("deals", file.deals, ids(deals));
 
+  const blockIds = ids(blocks);
+  const blockUrls = new Set(blocks.map((b) => b.googleMapsUrl));
+  const blockRows = file.blockedListings.filter((b) => {
+    const keep = !blockIds.has(b.id as string) && !blockUrls.has(b.googleMapsUrl as string);
+    blockUrls.add(b.googleMapsUrl as string);
+    if (keep) added.blockedListings++;
+    else skipped.blockedListings++;
+    return keep;
+  });
+
   if (!opts.dryRun) {
     // parents before children; chunks keep each statement under SQLite's bound-parameter limit
     const chunked = async <T,>(rows: Row[], write: (chunk: T[]) => Promise<unknown>) => {
@@ -447,12 +496,14 @@ export async function importBackup(raw: unknown, opts: { dryRun: boolean }): Pro
         await chunked<Prisma.SavedViewCreateManyInput>(viewRows, (d) => tx.savedView.createMany({ data: d }));
         await chunked<Prisma.ApiUsageCreateManyInput>(usageRows, (d) => tx.apiUsage.createMany({ data: d }));
         await chunked<Prisma.DealCreateManyInput>(dealRows, (d) => tx.deal.createMany({ data: d }));
+        await chunked<Prisma.BlockedListingCreateManyInput>(blockRows, (d) => tx.blockedListing.createMany({ data: d }));
+        await markDoNotCall(tx, markDnc);
       },
       { timeout: 120_000, maxWait: 10_000 },
     );
   }
 
-  return { dryRun: opts.dryRun, added, skipped, leadsMatched };
+  return { dryRun: opts.dryRun, added, skipped, leadsMatched, doNotCall: markDnc.length, blocked };
 }
 
 /** Consistent copy of the SQLite file (VACUUM INTO), returned as bytes. */

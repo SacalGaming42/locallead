@@ -108,6 +108,32 @@ async function main() {
   const alpha3 = await prisma.lead.findUniqueOrThrow({ where: { id: alpha.id } });
   check("existing phone not overwritten", alpha3.phone === "+40721000111", alpha3.phone);
 
+  // 8. a listing that shows no website: only believed when that can be right
+  const web = (key: string) => prisma.lead.findUniqueOrThrow({ where: { googleMapsUrl: PREFIX + key } });
+  stubStatus["https://up.ro"] = "ACTIVE";
+  stubStatus["https://down.ro"] = "ACTIVE";
+  await ingestResults(
+    [
+      raw({ businessName: "Site Up", googleMapsUrl: PREFIX + "up", websiteUrl: "https://up.ro" }),
+      raw({ businessName: "Site Down", googleMapsUrl: PREFIX + "down", websiteUrl: "https://down.ro" }),
+    ],
+    ctx,
+  );
+  stubStatus["https://down.ro"] = "BROKEN";
+  s = await ingestResults([raw({ businessName: "Site Up", googleMapsUrl: PREFIX + "up" }), raw({ businessName: "Site Down", googleMapsUrl: PREFIX + "down" })], ctx);
+  const [up, down] = [await web("up"), await web("down")];
+  check("known site still up: kept when the listing stops showing it", up.websiteStatus === "ACTIVE" && up.websiteUrl === "https://up.ro", up.websiteStatus);
+  check("known site gone too: becomes no website", down.websiteStatus === "NONE" && down.websiteUrl === null, down.websiteStatus);
+  s = await ingestResults(
+    [
+      raw({ businessName: "Site Up", googleMapsUrl: PREFIX + "up", websiteUnread: true }),
+      raw({ businessName: "Half Loaded", googleMapsUrl: PREFIX + "half", websiteUnread: true }),
+    ],
+    ctx,
+  );
+  check("listing that didn't load: known lead keeps its website", (await web("up")).websiteStatus === "ACTIVE");
+  check("listing that didn't load: no new lead marked no website", s.unread === 1 && s.inserted === 0 && s.breakdownByStatus.NONE === 0, JSON.stringify(s));
+
   await cleanup();
   console.log(failures === 0 ? "\nALL INGEST CHECKS PASSED" : `\n${failures} FAILED`);
   if (failures) process.exitCode = 1;

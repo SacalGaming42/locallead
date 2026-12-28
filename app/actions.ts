@@ -44,6 +44,7 @@ import {
   type LeadEnrollment,
 } from "@/lib/cadences";
 import { DEAL_STAGE_IDS } from "@/lib/deal-meta";
+import { deleteLeads } from "@/lib/delete-leads";
 import {
   createDeal,
   deleteDeal,
@@ -279,6 +280,12 @@ export async function queueLeads(ids: string[]): Promise<{ queued: number; tasks
     data: { crmStatus: "QUEUED" },
   });
   return { queued: callable, tasks: await ensureCallTasks(ids), doNotCall };
+}
+
+/** Delete leads with everything on them. Do-not-call ones stay blocked from coming back (lib/delete-leads.ts). */
+export async function removeLeads(ids: string[]): Promise<Result<{ deleted: number; blocked: number }>> {
+  assertIds(ids);
+  return result(() => deleteLeads(ids), "Couldn't delete; nothing was removed");
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────
