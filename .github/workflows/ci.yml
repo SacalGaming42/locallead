@@ -70,4 +70,6 @@ jobs:
             code=$(curl -s -o /dev/null -w "%{http_code}" "http://localhost:3000$p")
             echo "$p → $code"
             if [ "$code" != "200" ]; then cat server.log; exit 1; fi
+            headers=$(curl -s -D - -o /dev/null "http://localhost:3000$p")
+            if [[ "$headers" != *"frame-ancestors 'none'"* ]]; then echo "$p can be embedded by other sites"; exit 1; fi
           done
