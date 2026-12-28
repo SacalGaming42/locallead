@@ -156,7 +156,7 @@ Click **Find new leads**, type what (for example "dentist") and where (for examp
 - Everything is in `prisma/dev.db`. Back it up from the **Data** page: JSON backup, CSV of leads, or a copy of the database file.
 - **Import** on the Data page merges a backup into yours without overwriting anything, so you can share a list of leads with a friend. The one thing it changes on leads you already have is do-not-call: if the file marks a business or phone number that way, yours is marked too.
 - **Delete** leads from the cockpit (at the bottom) or select them in the table. Their calls, notes, tasks and deals go too, and it can't be undone. Backups you made earlier still contain them.
-- LocalLead has no login, so it only answers on the computer it runs on: other devices on your network and other websites can't reach it. If you put it behind your own proxy with a password, list the host name in `ALLOWED_HOSTS` in `.env`.
+- LocalLead has no login, so it only answers on the computer it runs on: other devices on your network and other websites can't reach it, and no website can embed it in a page. If you put it behind your own proxy with a password, list the host name in `ALLOWED_HOSTS` in `.env`.
 - Days, opening hours and "Open now" use the time zone of your [region](#not-in-romania), not the one your browser is in.
 
 ## Before you call
