@@ -163,7 +163,7 @@ Click **Find new leads**, type what (for example "dentist") and where (for examp
 
 - Rules on cold calls and on keeping business contact details differ by country. Check yours, including any national do-not-call register; LocalLead doesn't look numbers up in one.
 - When someone asks not to be called again, log **Do not call**. The lead stays blocked from calls, queues and cadence calls.
-- When someone asks you to erase their details, delete the lead. If it was marked do-not-call, LocalLead keeps just its phone number and Maps link, so a later search or import can't add it back.
+- When someone asks you to erase their details, delete the lead. If it was marked do-not-call, LocalLead keeps just its phone number and Maps link, so a later search or import can't add it back. The **Data** page lists these blocked businesses, with a button to unblock one.
 
 ## Troubleshooting
 
