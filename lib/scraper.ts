@@ -24,6 +24,8 @@ export type RawBusiness = {
   address: string | null;
   phone: string | null;
   websiteUrl: string | null;
+  /** true when the listing didn't load far enough to tell whether it has a website: null then isn't "none" */
+  websiteUnread?: boolean;
   rating: number | null;
   reviewCount: number;
   /** canonical Maps URL (dedupe key) */

@@ -5,7 +5,14 @@
  */
 import type { Activity, CallOutcome, CrmStatus, Lead, Prisma, Task } from "@prisma/client";
 import { prisma } from "./db";
-import { cadenceAfterCall, cadenceAfterStatusChange, cadenceAfterUndo, enrollmentsEndedBy, type CadenceEffect } from "./cadences";
+import {
+  cadenceAfterCall,
+  cadenceAfterStatusChange,
+  cadenceAfterUndo,
+  enrollmentsEndedBy,
+  exitLeadEnrollments,
+  type CadenceEffect,
+} from "./cadences";
 import { CONTACTED_STATUSES } from "./leads";
 import { snapCallTime } from "./hours";
 import { MAX_CALL_ROWS, OUTCOME_BY_ID } from "./outcomes";
@@ -179,6 +186,22 @@ export async function setLeadFlags(
     data.phoneVerifiedAt = null;
   }
   return prisma.lead.update({ where: { id: leadId }, data });
+}
+
+/**
+ * Marks leads do-not-call without a logged call (an import said so). Like the Do not call outcome, their open
+ * call tasks are skipped and their cadences end.
+ */
+export async function markDoNotCall(tx: Prisma.TransactionClient, leadIds: string[], now = new Date()): Promise<void> {
+  for (let i = 0; i < leadIds.length; i += 500) {
+    const chunk = leadIds.slice(i, i + 500);
+    await tx.lead.updateMany({ where: { id: { in: chunk } }, data: { doNotCall: true } });
+    await tx.task.updateMany({
+      where: { leadId: { in: chunk }, type: "CALL", status: "SCHEDULED" },
+      data: { status: "SKIPPED", completedAt: now },
+    });
+  }
+  for (const id of leadIds) await exitLeadEnrollments(tx, id, "DO_NOT_CALL", null, now);
 }
 
 export async function leadActivity(leadId: string, take = 100): Promise<Activity[]> {

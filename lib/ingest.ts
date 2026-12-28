@@ -5,9 +5,10 @@
  */
 import type { Lead, WebsiteStatus } from "@prisma/client";
 import { prisma } from "./db";
+import { isBlocked } from "./delete-leads";
 import { normalizePhone } from "./phone";
 import { computeOpportunityScore } from "./scoring";
-import { classifyWebsite } from "./website-checker";
+import { classifyWebsite, type WebsiteCheckResult } from "./website-checker";
 import { serializeHours, type WeeklyHours } from "./hours";
 import { discoverLeads, type ProviderId, type RawBusiness, type ScrapeProgress } from "./scraper";
 
@@ -30,6 +31,10 @@ export type ScrapeSummary = {
   inserted: number;
   updated: number;
   skipped: number;
+  /** new listings left out (counted in skipped) because they didn't load far enough to see if they have a website */
+  unread: number;
+  /** listings left out (counted in skipped) because they were deleted as do-not-call */
+  blocked: number;
   breakdownByStatus: Record<WebsiteStatus, number>;
   insertedIds: string[];
   updatedIds: string[];
@@ -130,6 +135,14 @@ type IngestContext = Pick<ScrapeJobInput, "location" | "category" | "area" | "si
   classify?: typeof classifyWebsite;
 };
 
+/** The lead a listing already has here: same Maps URL, else same phone. */
+async function findExisting(r: { googleMapsUrl: string; phoneE164: string }): Promise<Lead | null> {
+  return (
+    (await prisma.lead.findUnique({ where: { googleMapsUrl: r.googleMapsUrl } })) ??
+    (r.phoneE164 ? await prisma.lead.findFirst({ where: { phone: r.phoneE164 } }) : null)
+  );
+}
+
 /** Normalize → classify → score → dedupe/upsert a batch of raw listings. */
 export async function ingestResults(
   results: RawBusiness[],
@@ -157,13 +170,41 @@ export async function ingestResults(
   // ── website health checks (parallel, network-bound) ──────────────
   let checked = 0;
   onProgress?.({ phase: "checking", done: 0, total: batch.length, message: "Checking websites…" });
-  const classified = await mapPool(batch, CHECK_CONCURRENCY, async (r) => {
+  let unread = 0;
+  let blocked = 0;
+
+  /** Null when there is no telling whether a new listing has a website. */
+  const checkWebsite = async (r: (typeof batch)[number], existing: Lead | null): Promise<WebsiteCheckResult | null> => {
+    if (r.websiteUrl) {
+      const web = await classify(r.websiteUrl);
+      if (web.websiteStatus !== "NONE") return web;
+    }
+    if (r.websiteUnread) {
+      // a listing that didn't load is a gap in the scrape, not a business without a website
+      if (existing) return { websiteUrl: existing.websiteUrl, websiteStatus: existing.websiteStatus };
+      unread++;
+      return null;
+    }
+    // the listing stopped showing the website we know: believe it only if that site is down too
+    if (existing?.websiteUrl) {
+      const known = await classify(existing.websiteUrl);
+      if (known.websiteStatus !== "BROKEN") return known;
+    }
+    return { websiteUrl: null, websiteStatus: "NONE" };
+  };
+
+  const checkedBatch = await mapPool(batch, CHECK_CONCURRENCY, async (r) => {
     if (signal?.aborted) throw new Error("Scrape cancelled");
-    const web = await classify(r.websiteUrl);
+    let web: WebsiteCheckResult | null = null;
+    const existing = await findExisting(r);
+    if (!existing && (await isBlocked(r))) blocked++;
+    else web = await checkWebsite(r, existing);
     checked++;
     onProgress?.({ phase: "checking", done: checked, total: batch.length, message: `Checked ${checked}/${batch.length} websites` });
-    return { ...r, ...web };
+    return web && { ...r, ...web };
   });
+  const classified = checkedBatch.filter((r) => r !== null);
+  skipped += checkedBatch.length - classified.length;
 
   // ── upsert ───────────────────────────────────────────────────────
   const breakdown = emptyBreakdown();
@@ -175,9 +216,7 @@ export async function ingestResults(
     const r = classified[i];
     onProgress?.({ phase: "saving", done: i, total: classified.length, message: `Saving ${r.businessName}` });
 
-    const existing: Lead | null =
-      (await prisma.lead.findUnique({ where: { googleMapsUrl: r.googleMapsUrl } })) ??
-      (r.phoneE164 ? await prisma.lead.findFirst({ where: { phone: r.phoneE164 } }) : null);
+    const existing = await findExisting(r);
 
     if (existing) {
       const phone = existing.phone || r.phoneE164;
@@ -241,6 +280,8 @@ export async function ingestResults(
     inserted: insertedIds.length,
     updated: updatedIds.length,
     skipped,
+    unread,
+    blocked,
     breakdownByStatus: breakdown,
     insertedIds,
     updatedIds,

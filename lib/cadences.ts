@@ -172,7 +172,7 @@ async function effectNext(tx: Tx, task: Task | null): Promise<CadenceEffect["nex
 // ── Hooks called by lib/activity.ts and lib/tasks.ts ─────────────────
 
 /** End every live enrollment on a lead: open step tasks are skipped and stamped with the activity. */
-async function exitLeadEnrollments(
+export async function exitLeadEnrollments(
   tx: Tx,
   leadId: string,
   reason: EnrollmentExit,

@@ -32,6 +32,7 @@ const TABLE_LABEL: Record<Table, string> = {
   savedViews: "Saved views",
   apiUsage: "Places API usage records",
   deals: "Deals",
+  blockedListings: "Deleted do-not-call businesses",
 };
 
 function fmtBytes(n: number): string {
@@ -135,6 +136,24 @@ function ReportTable({ report }: { report: ImportReport }) {
   );
 }
 
+/** Do-not-call effects of an import, which the added / skipped table can't show. */
+function DoNotCallNote({ report }: { report: ImportReport }) {
+  const lines = [
+    report.doNotCall > 0 &&
+      `${report.doNotCall} lead${report.doNotCall === 1 ? "" : "s"}${report.dryRun ? " will be" : ""} marked do-not-call, because the file says so for the same business or phone.`,
+    report.blocked > 0 &&
+      `${report.blocked} lead${report.blocked === 1 ? "" : "s"} left out: deleted earlier as do-not-call.`,
+  ].filter(Boolean);
+  if (lines.length === 0) return null;
+  return (
+    <div className="space-y-0.5 rounded-md border border-rose-500/30 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:bg-rose-500/10 dark:text-rose-300">
+      {lines.map((l) => (
+        <p key={l as string}>{l}</p>
+      ))}
+    </div>
+  );
+}
+
 export function DataBoard({ summary }: { summary: DataSummary }) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
@@ -233,7 +252,7 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
 
           <Card
             title="Import a backup"
-            description="Merges a LocalLead JSON backup into this database. Nothing here is overwritten: leads already here (same Maps link) keep their own status, notes and history."
+            description="Merges a LocalLead JSON backup into this database. Nothing here is overwritten: leads already here (same Maps link or phone) keep their own status, notes and history. Only do-not-call carries over."
           >
             <input
               ref={fileRef}
@@ -254,6 +273,7 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
                       <CheckCircle2 className="size-4 text-emerald-600" /> Import finished
                     </div>
                     <ReportTable report={imp.report} />
+                    <DoNotCallNote report={imp.report} />
                   </div>
                 )}
                 {imp.step === "error" && (
@@ -286,10 +306,11 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
                   )}
                 </p>
                 <ReportTable report={imp.report} />
+                <DoNotCallNote report={imp.report} />
                 <div className="flex gap-2">
                   <Button
                     onClick={() => runImport(imp.name, imp.text)}
-                    disabled={Object.values(imp.report.added).every((n) => n === 0)}
+                    disabled={imp.report.doNotCall === 0 && Object.values(imp.report.added).every((n) => n === 0)}
                   >
                     Import
                   </Button>

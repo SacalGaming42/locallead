@@ -14,9 +14,10 @@ The app discovers local businesses via Google Maps and directory scraping that e
 ## 3. Data model
 `prisma/schema.prisma` is the source of truth for models, fields and enums. What to know before changing it:
 - Country, time zone, currency and area shortcuts come from `lib/region.ts` (`LEAD_*` in `.env`, default Bucharest). Never hard-code them.
-- `Lead.phone` is stored in E.164 (`lib/phone.ts`). `Lead.googleMapsUrl` is unique. Ingest deduplicates on either one.
+- `Lead.phone` is stored in E.164 (`lib/phone.ts`). `Lead.googleMapsUrl` is unique. Ingest and import deduplicate on either one.
 - `Lead.opportunityScore` (0-100) is computed on ingest by `lib/scoring.ts`.
-- `Lead.doNotCall` leads are skipped by cadence call steps.
+- `Lead.doNotCall` leads are skipped by cadence call steps. The flag must never get lost: import carries it over, and deleting such a lead (`lib/delete-leads.ts`) leaves a `BlockedListing` that ingest and import check.
+- A listing without a website link only means "no website" when it loaded fully (`RawBusiness.websiteUnread`).
 
 ## 4. Core MVP Features
 

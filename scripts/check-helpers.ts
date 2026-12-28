@@ -11,6 +11,7 @@ import { buildScript, qualificationHeadline, scriptToText } from "../lib/pitch";
 import { classifyWebsite, type WebsiteCheckResult } from "../lib/website-checker";
 import { canonicalMapsUrl } from "../lib/maps-url";
 import { parseLocation } from "../lib/ingest";
+import { toRaw, type PanelData } from "../lib/providers/google-maps-playwright";
 import { moneyFormat } from "../lib/deal-meta";
 import { formatPhone, normalizePhone } from "../lib/phone";
 import { regionEnv, resolveRegion, type RegionEnv } from "../lib/region";
@@ -68,6 +69,16 @@ check("No unresolved placeholders", !/\{\w+\}/.test(script), script);
 
 const noneScript = scriptToText(buildScript({ ...lead, websiteStatus: "NONE", reviewCount: 84 }));
 check("NONE script matches spec opener", noneScript.includes("I noticed you guys have 84 great reviews on Google for hair & beauty in Bucharest, but when you click through, there's no website attached"), noneScript);
+
+// ── Maps panel → listing ──────────────────────────────────────────
+const panel: PanelData = {
+  name: "Panel Test", ratingText: "4,6", reviewsText: "84 reviews", address: null, phone: null, website: null,
+  contactRows: 3, category: null, hoursRows: [], hoursLabels: [],
+};
+const fromPanel = (over: Partial<PanelData>) => toRaw({ ...panel, ...over }, "https://www.google.com/maps/place/?q=place_id:ChIJtest", "");
+check("Panel with contact rows and no website link: no website", fromPanel({})?.websiteUnread === false);
+check("Panel whose contact rows didn't load: website unknown", fromPanel({ contactRows: 0 })?.websiteUnread === true);
+check("Panel with a website link: known", fromPanel({ website: "https://x.ro/" })?.websiteUnread === false);
 
 // ── classifyWebsite(): unit tests with a mock fetch ───────────────
 type MockSpec = { status?: number; finalUrl?: string; headers?: Record<string, string>; fail?: "network" | "timeout" };

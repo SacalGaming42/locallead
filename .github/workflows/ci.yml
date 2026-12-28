@@ -49,6 +49,7 @@ jobs:
       - name: Checks
         run: |
           npm run check:helpers
+          npm run check:backup
           npm run db:verify
           npm run db:verify-ingest
           npm run db:verify-activity
@@ -57,6 +58,7 @@ jobs:
           npm run db:verify-cadences
           npm run db:verify-funnel
           npm run db:verify-deals
+          npm run db:verify-dnc
 
       - run: npm run build
 

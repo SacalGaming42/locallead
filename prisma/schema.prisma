@@ -151,6 +151,18 @@ model Lead {
   @@index([phone])
 }
 
+/// A do-not-call business whose lead was deleted. Only what is needed to recognise it is kept, so that a new
+/// search or an import doesn't bring it back as a fresh, callable lead (lib/delete-leads.ts).
+model BlockedListing {
+  id            String   @id @default(uuid())
+  googleMapsUrl String   @unique
+  /// E.164 format; empty string when the lead had no phone
+  phone         String
+  createdAt     DateTime @default(now())
+
+  @@index([phone])
+}
+
 /// One row per logged call or status change. The lead's timeline and the Calls log read from here.
 model Activity {
   id          String        @id @default(uuid())

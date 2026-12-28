@@ -102,13 +102,15 @@ async function collectFeed(page: Page, opts: DiscoverOptions): Promise<FeedLink[
   return [...seen.values()].slice(0, opts.maxResults);
 }
 
-type PanelData = {
+export type PanelData = {
   name: string;
   ratingText: string | null;
   reviewsText: string | null;
   address: string | null;
   phone: string | null;
   website: string | null;
+  /** how many contact rows (address, phone, website, plus code…) the panel shows; 0 = they didn't load */
+  contactRows: number;
   category: string | null;
   /** rows of the weekly hours table: day cell + hours cell (aria-label preferred) */
   hoursRows: { day: string; hours: string }[];
@@ -162,12 +164,19 @@ const READ_PANEL_JS = String.raw`(() => {
   });
 
   return { name: text(h1) || "", ratingText: ratingText, reviewsText: reviewsText, address: address,
-           phone: phone, website: site ? site.href : null, category: category,
+           phone: phone, website: site ? site.href : null,
+           contactRows: panel.querySelectorAll("[data-item-id]").length, category: category,
            hoursRows: hoursRows, hoursLabels: hoursLabels };
 })()`;
 
 async function readPanel(page: Page): Promise<PanelData | null> {
-  return (await page.evaluate(READ_PANEL_JS)) as PanelData | null;
+  const read = async () => (await page.evaluate(READ_PANEL_JS)) as PanelData | null;
+  const data = await read();
+  if (!data || data.contactRows > 0) return data;
+  // the name is there but the contact rows aren't: give a slow listing one more chance
+  await page.locator("[data-item-id]").first().waitFor({ state: "attached", timeout: 5_000 }).catch(() => {});
+  await sleep(500);
+  return (await read()) ?? data;
 }
 
 const READ_FEED_JS = String.raw`Array.from(document.querySelectorAll('div[role="feed"] a[href*="/maps/place/"]')).map(function (a) {
@@ -213,7 +222,7 @@ export function panelHours(data: Pick<PanelData, "hoursRows" | "hoursLabels">): 
   return null;
 }
 
-function toRaw(data: PanelData, url: string, fallbackName: string): RawBusiness | null {
+export function toRaw(data: PanelData, url: string, fallbackName: string): RawBusiness | null {
   const googleMapsUrl = canonicalMapsUrl(url);
   const businessName = data.name || fallbackName;
   if (!googleMapsUrl || !businessName) return null;
@@ -223,6 +232,7 @@ function toRaw(data: PanelData, url: string, fallbackName: string): RawBusiness 
     address: data.address,
     phone: data.phone,
     websiteUrl: data.website,
+    websiteUnread: !data.website && data.contactRows === 0,
     rating,
     reviewCount: rating === null ? 0 : parseReviewCount(data.reviewsText),
     googleMapsUrl,
