@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { WebsiteStatus } from "@prisma/client";
 import { AlertTriangle, CheckCircle2, CircleDollarSign, Loader2, Radar, Square } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Segmented } from "@/components/segmented";
 import { cn } from "@/lib/utils";
 import { getPlacesUsage } from "@/app/actions";
 import {
@@ -47,7 +48,17 @@ function percent(p: ScrapeProgress | null): number {
 const PROVIDER_LABEL: Record<ProviderId, string> = {
   playwright: "Google Maps (headless browser)",
   places: "Google Places API",
+  overture: "open data from Overture Maps",
 };
+
+type Source = "overture" | "google";
+const SOURCES = [
+  { id: "overture", label: "Open data" },
+  { id: "google", label: "Google Maps" },
+] as const;
+const SOURCE_KEY = "locallead:lead-source";
+const savedSource = (): Source => (localStorage.getItem(SOURCE_KEY) === "google" ? "google" : "overture");
+const neverChanges = () => () => {};
 
 function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
@@ -80,14 +91,20 @@ function Field({ label, children, htmlFor }: { label: string; children: React.Re
 export function ScraperDialog({
   open,
   onOpenChange,
-  provider,
+  provider: googleProvider,
   onComplete,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** how Google Maps is searched here */
   provider: ProviderId;
   onComplete: (summary: ScrapeSummary) => Promise<void> | void;
 }) {
+  // the last choice is remembered; the server can't know it, so it renders the default
+  const saved = useSyncExternalStore<Source>(neverChanges, savedSource, () => "overture");
+  const [picked, setPicked] = useState<Source | null>(null);
+  const source = picked ?? saved;
+  const provider: ProviderId = source === "overture" ? "overture" : googleProvider;
   const [category, setCategory] = useState<string>(CATEGORY_PRESETS[0].label);
   const [city, setCity] = useState(REGION.city);
   const [area, setArea] = useState<string | null>(null);
@@ -126,7 +143,7 @@ export function ScraperDialog({
       const res = await fetch("/api/scrape", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category, city, area, maxResults }),
+        body: JSON.stringify({ category, city, area, maxResults, source }),
         signal: ctrl.signal,
       });
       if (!res.ok || !res.body) {
@@ -210,6 +227,32 @@ export function ScraperDialog({
               if (canRun) run();
             }}
           >
+            <Field label="Search in">
+              <Segmented
+                label="Where to search"
+                value={source}
+                options={SOURCES}
+                onChange={(s) => {
+                  setPicked(s);
+                  localStorage.setItem(SOURCE_KEY, s);
+                }}
+              />
+              {source === "overture" && (
+                <p className="text-[11px] text-muted-foreground">
+                  Free, and yours to keep and use in your business. It has no reviews and often misses websites, so LocalLead
+                  looks for one itself. Data:{" "}
+                  <a href="https://overturemaps.org" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+                    Overture Maps Foundation
+                  </a>
+                  ; city borders ©{" "}
+                  <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline underline-offset-2 hover:text-foreground">
+                    OpenStreetMap contributors
+                  </a>
+                  .
+                </p>
+              )}
+            </Field>
+
             <Field label="Category / niche" htmlFor="scrape-category">
               <Input
                 id="scrape-category"
@@ -351,7 +394,8 @@ export function ScraperDialog({
                   <span className="text-xs text-muted-foreground">No listings processed</span>
                 )}
               </div>
-              {noWebsiteAnywhere(summary) && (
+              {summary.note && <p className="mt-2 text-xs">{summary.note}</p>}
+              {summary.provider !== "overture" && noWebsiteAnywhere(summary) && (
                 <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-50 px-2.5 py-1.5 text-xs text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
                   None of these {summary.breakdownByStatus.NONE} listings showed a website, which is unusual. Google may have
                   changed its page: open a few on Google Maps before you call.

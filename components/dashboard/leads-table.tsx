@@ -7,6 +7,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { areaLabel, timeAgo } from "@/lib/leads";
 import { formatPhone, toTelHref } from "@/lib/phone";
+import { reviewsUnknown } from "@/lib/scoring";
 import type { SortKey, SortState } from "@/lib/filters";
 import { OUTCOME_BY_ID, OUTCOME_PILL } from "@/lib/outcomes";
 import { COLUMN_BY_ID, PAGE_SIZES, type ColumnId, type PageSize } from "@/lib/views";
@@ -225,7 +226,7 @@ function Cell({
     case "rating":
       return (
         <td className="px-2">
-          <RatingCell rating={l.rating} reviews={l.reviewCount} />
+          <RatingCell rating={l.rating} reviews={l.reviewCount} unknown={reviewsUnknown(l)} />
         </td>
       );
     case "opportunityScore":

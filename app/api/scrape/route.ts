@@ -1,6 +1,6 @@
 /**
  * POST /api/scrape — runs a discovery job and streams progress as NDJSON.
- * Body: { category: string, city: string, area?: string | null, maxResults: number }
+ * Body: { category: string, city: string, area?: string | null, maxResults: number, source?: "google" | "overture" }
  * Stream lines: {"type":"progress",...} … then {"type":"done","summary":{…}} or {"type":"error","message":"…"}
  */
 import { runScrapeJob } from "@/lib/ingest";
@@ -35,6 +35,7 @@ export async function POST(request: Request) {
   if (body.area && !area) return bad("Invalid area");
   if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > MAX_RESULTS_CAP)
     return bad(`maxResults must be 1–${MAX_RESULTS_CAP}`);
+  if (body.source !== undefined && body.source !== "google" && body.source !== "overture") return bad("Unknown source");
   if (running) return bad("A scrape is already running — wait for it to finish.", 409);
 
   const { query, category } = resolveCategory(categoryInput);
@@ -58,6 +59,7 @@ export async function POST(request: Request) {
           category,
           area,
           maxResults,
+          provider: body.source === "overture" ? "overture" : undefined,
           signal: request.signal,
           onProgress: (p: ScrapeProgress) => send({ type: "progress", ...p }),
         });

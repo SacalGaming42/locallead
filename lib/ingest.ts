@@ -10,6 +10,7 @@ import { normalizePhone } from "./phone";
 import { computeOpportunityScore } from "./scoring";
 import { classifyWebsite, type WebsiteCheckResult } from "./website-checker";
 import { serializeHours, type WeeklyHours } from "./hours";
+import { findWebsite } from "./website-finder";
 import { discoverLeads, type ProviderId, type RawBusiness, type ScrapeProgress } from "./scraper";
 
 export type ScrapeJobInput = {
@@ -38,6 +39,8 @@ export type ScrapeSummary = {
   breakdownByStatus: Record<WebsiteStatus, number>;
   insertedIds: string[];
   updatedIds: string[];
+  /** something to tell the user about the search */
+  note?: string;
   durationMs: number;
 };
 
@@ -118,9 +121,11 @@ const emptyBreakdown = (): Record<WebsiteStatus, number> => ({
 
 export async function runScrapeJob(input: ScrapeJobInput): Promise<ScrapeSummary> {
   const t0 = Date.now();
-  const { provider, results } = await discoverLeads({
+  const { provider, results, note } = await discoverLeads({
     query: input.query,
     location: input.location,
+    area: input.area,
+    skipPhones: input.provider === "overture" ? await knownPhones() : undefined,
     maxResults: input.maxResults,
     provider: input.provider,
     signal: input.signal,
@@ -128,11 +133,21 @@ export async function runScrapeJob(input: ScrapeJobInput): Promise<ScrapeSummary
   });
   const summary = await ingestResults(results, input);
   input.onProgress?.({ phase: "done", done: results.length, total: results.length, message: "Done" });
-  return { ...summary, provider, durationMs: Date.now() - t0 };
+  return { ...summary, provider, note, durationMs: Date.now() - t0 };
+}
+
+/** Every number that is a lead already or was deleted as do-not-call. */
+async function knownPhones(): Promise<Set<string>> {
+  const [leads, blocked] = await Promise.all([
+    prisma.lead.findMany({ select: { phone: true } }),
+    prisma.blockedListing.findMany({ select: { phone: true } }),
+  ]);
+  return new Set([...leads, ...blocked].map((r) => r.phone).filter(Boolean));
 }
 
 type IngestContext = Pick<ScrapeJobInput, "location" | "category" | "area" | "signal" | "onProgress"> & {
   classify?: typeof classifyWebsite;
+  find?: typeof findWebsite;
 };
 
 /** The lead a listing already has here: same Maps URL, else same phone. */
@@ -150,6 +165,7 @@ export async function ingestResults(
 ): Promise<Omit<ScrapeSummary, "provider" | "durationMs">> {
   const { onProgress, signal } = input;
   const classify = input.classify ?? classifyWebsite;
+  const find = input.find ?? findWebsite;
 
   // ── in-batch dedupe + validation ─────────────────────────────────
   let skipped = 0;
@@ -175,10 +191,14 @@ export async function ingestResults(
 
   /** Null when there is no telling whether a new listing has a website. */
   const checkWebsite = async (r: (typeof batch)[number], existing: Lead | null): Promise<WebsiteCheckResult | null> => {
-    if (r.websiteUrl) {
-      const web = await classify(r.websiteUrl);
-      if (web.websiteStatus !== "NONE") return web;
+    const listed = r.websiteUrl ? await classify(r.websiteUrl) : null;
+    if (r.searchForWebsite && listed?.websiteStatus !== "ACTIVE" && listed?.websiteStatus !== "HTTP_NO_SSL") {
+      const found = await find({ name: r.businessName, phone: r.phoneE164, city: parseLocation(r.address, input.location).city, emails: r.emails });
+      if (found) return found;
+      // this source knows less about websites than whoever filled in the lead
+      if (existing?.websiteUrl) return { websiteUrl: existing.websiteUrl, websiteStatus: existing.websiteStatus };
     }
+    if (listed && listed.websiteStatus !== "NONE") return listed;
     if (r.websiteUnread) {
       // a listing that didn't load is a gap in the scrape, not a business without a website
       if (existing) return { websiteUrl: existing.websiteUrl, websiteStatus: existing.websiteStatus };
@@ -227,7 +247,7 @@ export async function ingestResults(
         reviewCount,
         websiteStatus: r.websiteStatus,
         websiteUrl: r.websiteUrl,
-        opportunityScore: computeOpportunityScore({ ...r, rating, reviewCount, phone }),
+        opportunityScore: computeOpportunityScore({ ...r, googleMapsUrl: existing.googleMapsUrl, rating, reviewCount, phone }),
         // fill blanks only — never overwrite data the user may have corrected
         ...(existing.phone ? {} : { phone }),
         ...(existing.address ? {} : r.address ? { address: r.address } : {}),

@@ -5,6 +5,7 @@
 import { recordUsage } from "./api-usage";
 import type { Lead } from "@prisma/client";
 import { prisma } from "./db";
+import { isMapsSearch } from "./maps-url";
 import { hoursFromPlacesPeriods, serializeHours, snapCallTime, type PlacesPeriod, type WeeklyHours } from "./hours";
 
 function placeIdOf(googleMapsUrl: string): string | null {
@@ -94,6 +95,8 @@ export async function setManualHours(leadId: string, hours: WeeklyHours | null):
 /** Fetch one lead's hours from its listing (user asked, so this replaces manual hours too). */
 export async function refreshLeadHours(leadId: string): Promise<HoursUpdate & { found: boolean }> {
   const existing = await prisma.lead.findUniqueOrThrow({ where: { id: leadId } });
+  // a search could open somebody else's listing
+  if (isMapsSearch(existing.googleMapsUrl)) throw new Error("This lead has no Google listing to read hours from");
   const hours = (await fetchListingHours([existing.googleMapsUrl])).get(existing.googleMapsUrl) ?? null;
   const openingHours = serializeHours(hours);
   if (!openingHours) {
