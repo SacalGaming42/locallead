@@ -39,7 +39,7 @@ import {
 import { formatPhone, toTelHref } from "@/lib/phone";
 import type { CadenceOption, LeadEnrollment } from "@/lib/cadences";
 import { buildScript, qualificationHeadline, scriptToText } from "@/lib/pitch";
-import { scoreReasons } from "@/lib/scoring";
+import { reviewsUnknown, scoreReasons } from "@/lib/scoring";
 import { Kbd, OpenBadge, RatingCell, ScorePill, WebsiteBadge, type HoursInfo } from "./badges";
 import type { CallTimer } from "./dashboard";
 import { LeadCadence, currentStepOf } from "./lead-cadence";
@@ -528,7 +528,7 @@ export function CockpitDrawer({
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <WebsiteBadge status={lead.websiteStatus} url={lead.websiteUrl} />
             <span className="text-xs">
-              <RatingCell rating={lead.rating} reviews={lead.reviewCount} />
+              <RatingCell rating={lead.rating} reviews={lead.reviewCount} unknown={reviewsUnknown(lead)} />
             </span>
           </div>
           <details className="group/score mt-2.5 text-xs">

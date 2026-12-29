@@ -6,8 +6,13 @@
  * without it the next search would find the business again and add it as a new, callable lead.
  */
 import { prisma } from "./db";
+import { isMapsSearch, mapsSearchUrl } from "./maps-url";
 
 const CHUNK = 500;
+
+/** A Maps search link spells out the name and address, so the block gets one for the phone number instead. */
+const blockFor = (l: { googleMapsUrl: string; phone: string }) =>
+  isMapsSearch(l.googleMapsUrl) && l.phone ? { ...l, googleMapsUrl: mapsSearchUrl(l.phone, "") } : l;
 
 /** Returns how many leads were deleted, and how many of those stay blocked as do-not-call. */
 export async function deleteLeads(ids: string[]): Promise<{ deleted: number; blocked: number }> {
@@ -18,7 +23,7 @@ export async function deleteLeads(ids: string[]): Promise<{ deleted: number; blo
       for (let i = 0; i < ids.length; i += CHUNK) {
         const where = { id: { in: ids.slice(i, i + CHUNK) } };
         const dnc = await tx.lead.findMany({ where: { ...where, doNotCall: true }, select: { googleMapsUrl: true, phone: true } });
-        for (const l of dnc)
+        for (const l of dnc.map(blockFor))
           await tx.blockedListing.upsert({ where: { googleMapsUrl: l.googleMapsUrl }, create: l, update: { phone: l.phone } });
         blocked += dnc.length;
         deleted += (await tx.lead.deleteMany({ where })).count;

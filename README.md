@@ -17,13 +17,13 @@
 
 </div>
 
-A plumber with 90 glowing Google reviews and no website is a warm lead for anyone who builds websites. LocalLead finds those businesses on Google Maps, checks whether their listed site is missing, just a Facebook or Instagram page, or broken, scores each one, and gives you a cockpit to work through them by phone.
+A plumber with 90 glowing Google reviews and no website is a warm lead for anyone who builds websites. LocalLead finds those businesses in open data or on Google Maps, checks whether their listed site is missing, just a Facebook or Instagram page, or broken, scores each one, and gives you a cockpit to work through them by phone.
 
 It runs entirely on your own computer: one command to install, no account, no cloud. Your leads live in a single SQLite file that never leaves your machine.
 
 ## What it does
 
-- **Lead finder.** Search "dentist" in "Sector 1, Bucharest" and it pulls listings from Google Maps (headless browser, free) or the Google Places API (optional key), skips duplicates, and saves new ones.
+- **Lead finder.** Search "dentist" in "Sector 1, Bucharest" and it pulls businesses from [Overture Maps](https://overturemaps.org) open data, Google Maps (headless browser, free) or the Google Places API (optional key), skips duplicates, and saves new ones.
 - **Website checker.** Every listed site is probed and labeled: *No website*, *FB / IG only*, *Broken*, *No SSL* or *Active*. Redirects, bot walls and moved pages are handled, so live sites don't get flagged by mistake.
 - **Opportunity score.** 0–100 from website status, rating, review count and whether there's a phone number, so the best leads sort to the top.
 - **Prospecting table.** Filters for category, area, website status, rating, reviews and opening hours ("Open now"), saved views, lists, bulk actions, CSV export.
@@ -142,8 +142,13 @@ When an update changes the database, setup first saves a copy in `prisma/backups
 
 Click **Find new leads**, type what (for example "dentist") and where (for example "Sector 1, Bucharest").
 
-- **Default: headless browser.** Free and needs no account. It reads Google Maps the way a browser does, so keep searches small. Google can block heavy use, and automated reading of Maps is against Google's terms, so use it for your own prospecting only.
-- **Optional: Google Places API.** Faster, and an official Google service, but its terms also limit saving business details from it. Read them before you rely on it. Put your own key in the `.env` file:
+- **Open data (default).** Free, needs no account, and its licences let you keep the data and use it commercially. The first search in a city takes 10 to 30 seconds. Good to know:
+  - It has no ratings or reviews, so these leads get a score of their own (at most 85) and a script that doesn't mention reviews. Filters for reviews and rating hide them.
+  - It often doesn't list a website that exists. LocalLead looks for one at the business's email domain and at addresses its name suggests, and finds about half. **Check before you tell someone they have no website.**
+  - Type the category in English for the best results ("bakery", "gym"); common Romanian ones work too.
+  - Your computer downloads the data straight from Overture. It goes by the city borders of [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The data is under [CDLA Permissive 2.0, Apache 2.0 and CC0](https://docs.overturemaps.org/attribution/); follow those if you pass it on.
+- **Google Maps: headless browser.** Free and needs no account. It reads Google Maps the way a browser does, so keep searches small. Google can block heavy use, and automated reading of Maps is against Google's terms, so use it for your own prospecting only.
+- **Google Maps: Places API (optional).** Faster, and an official Google service, but its terms also limit saving business details from it. Read them before you rely on it. Put your own key in the `.env` file:
 
   ```
   GOOGLE_PLACES_API_KEY="your-key"
@@ -177,12 +182,13 @@ Click **Find new leads**, type what (for example "dentist") and where (for examp
 
 ## For developers
 
-Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLite, Playwright for the Maps scraper.
+Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLite, hyparquet for the open data, Playwright for the Maps scraper.
 
 | Command | What it does |
 | --- | --- |
 | `npm run typecheck` / `npm run lint` | TypeScript / ESLint |
 | `npm run check:helpers` | unit checks (CSV, request guard, addresses, region, phone and money formats, pitch script, website classifier) |
+| `npm run check:open-data` | the open data search: areas, categories, website finder, score and script (made-up data, no network) |
 | `npm run check:backup` | the copy setup makes before a database update (uses a throwaway database) |
 | `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `dnc`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
 | `npm run websites:recheck` | re-check the website of every BROKEN lead (dry run; `-- --apply` to save) |

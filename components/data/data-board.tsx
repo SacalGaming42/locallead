@@ -431,8 +431,8 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
             title="Google Places API"
             description={
               summary.provider === "places"
-                ? "Find new leads uses the Places API (GOOGLE_PLACES_API_KEY is set). Google bills per request after a free monthly allowance; LocalLead adds nothing on top."
-                : "Find new leads uses a headless browser on Google Maps, which costs nothing. Set GOOGLE_PLACES_API_KEY to use the Places API instead."
+                ? "Google Maps searches use the Places API (GOOGLE_PLACES_API_KEY is set). Google bills per request after a free monthly allowance; LocalLead adds nothing on top."
+                : "Google Maps searches use a headless browser, which costs nothing. Set GOOGLE_PLACES_API_KEY to use the Places API instead."
             }
           >
             <table className="w-full text-xs">

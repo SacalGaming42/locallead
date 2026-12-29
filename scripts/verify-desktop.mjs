@@ -3,7 +3,7 @@
  * Starts the packaged Windows app the way a customer would and clicks through it: npm run check:desktop
  * Build it first (npm run desktop:build). Uses a throwaway data folder, never your own leads.
  *   -- --exe=<path>     test an installed copy instead of build/installer/win-unpacked
- *   -- --search         also run one live Google Maps search for 2 listings
+ *   -- --search         also run a live search on Google Maps and one in open data, for 2 leads each
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -82,14 +82,21 @@ try {
   check("no errors in the pages", errors.length === 0, errors);
 
   if (process.argv.includes("--search")) {
-    const lines = await page.evaluate(async () => {
-      const r = await fetch("/api/scrape", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ category: "Dentist", city: "Austin, TX", maxResults: 2 }) });
-      return r.text();
-    });
-    const db = new DatabaseSync(join(data, "leads.db"));
-    const leads = db.prepare("SELECT phone FROM Lead").all();
-    db.close();
-    check("a live search saves leads, using Edge", leads.length > 0 && leads.every((l) => l.phone === "" || l.phone.startsWith("+1")), lines.slice(-600));
+    const search = async (source, category) => {
+      const lines = await page.evaluate(async (body) => {
+        const r = await fetch("/api/scrape", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+        return r.text();
+      }, { source, category, city: "Austin, TX", maxResults: 2 });
+      const db = new DatabaseSync(join(data, "leads.db"));
+      const leads = db.prepare("SELECT phone, googleMapsUrl FROM Lead").all();
+      db.close();
+      const openData = (l) => l.googleMapsUrl.includes("/maps/search/");
+      return { leads: leads.filter((l) => openData(l) === (source === "overture")), lines: lines.slice(-600) };
+    };
+    const google = await search("google", "Dentist");
+    check("a live Google search saves leads, using Edge", google.leads.length > 0 && google.leads.every((l) => l.phone === "" || l.phone.startsWith("+1")), google.lines);
+    const open = await search("overture", "Plumber");
+    check("a live open data search saves leads", open.leads.length > 0 && open.leads.every((l) => l.phone.startsWith("+1")), open.lines);
   }
   await app.close();
 

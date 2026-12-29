@@ -81,7 +81,7 @@ async function main() {
   // ── pure helpers ─────────────────────────────────────────────────
   check("splitDelay picks the largest whole unit", splitDelay(2880).unit === "days" && splitDelay(180).unit === "hours" && splitDelay(45).unit === "minutes");
   check("formatDelay", formatDelay(0) === "right away" && formatDelay(1440) === "after 1 day" && formatDelay(120) === "after 2 hours");
-  const script = scriptToText(buildScript({ businessName: "Acme", category: "Plumber", city: "Bucharest", neighborhood: "Sector 2", websiteStatus: "NONE", websiteUrl: null, rating: 4.5, reviewCount: 12 }, STEPS[0].script));
+  const script = scriptToText(buildScript({ businessName: "Acme", category: "Plumber", city: "Bucharest", neighborhood: "Sector 2", websiteStatus: "NONE", websiteUrl: null, rating: 4.5, reviewCount: 12, googleMapsUrl: PREFIX }, STEPS[0].script));
   check("step script fills variables, keeps unknown ones", script === "Hi Acme, 12 reviews in Sector 2! {unknown}", script);
 
   const cad = await createCadence({ name: `${NAME} A`, description: null, steps: STEPS });

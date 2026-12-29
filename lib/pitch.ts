@@ -3,6 +3,7 @@
  */
 import type { Lead } from "@prisma/client";
 import { socialPlatform } from "./leads";
+import { reviewsUnknown } from "./scoring";
 
 const CATEGORY_PHRASE: Record<string, string> = {
   Plumber: "plumbing",
@@ -17,7 +18,7 @@ export function categoryPhrase(category: string): string {
 
 type PitchLead = Pick<
   Lead,
-  "businessName" | "category" | "city" | "neighborhood" | "websiteStatus" | "websiteUrl" | "rating" | "reviewCount"
+  "businessName" | "category" | "city" | "neighborhood" | "websiteStatus" | "websiteUrl" | "rating" | "reviewCount" | "googleMapsUrl"
 >;
 
 /** One-liner explaining why the lead is hot, e.g. "4.7★ with 84 reviews, but no website listed". */
@@ -27,11 +28,13 @@ export function qualificationHeadline(lead: PitchLead): string {
       ? `${lead.rating.toFixed(1)}★ with ${lead.reviewCount} review${lead.reviewCount === 1 ? "" : "s"}`
       : lead.reviewCount > 0
         ? `${lead.reviewCount} reviews`
-        : "New listing with no reviews yet";
+        : reviewsUnknown(lead)
+          ? "Found in open data"
+          : "New listing with no reviews yet";
 
   switch (lead.websiteStatus) {
     case "NONE":
-      return `${proof}, but no website listed`;
+      return reviewsUnknown(lead) ? `${proof}, no website found` : `${proof}, but no website listed`;
     case "SOCIAL_ONLY": {
       const platform = socialPlatform(lead.websiteUrl);
       return `${proof}, but the website is just ${platform === "Instagram" ? "an Instagram" : platform === "Facebook" ? "a Facebook" : "a social media"} page`;
@@ -70,6 +73,26 @@ const BODY: Record<Lead["websiteStatus"], string> = {
     "I have a couple of quick ideas to put your Google reputation front and center—mind if I send them over?",
 };
 
+/** For leads from open data: nothing here may claim to have seen their Google listing or reviews. */
+const OPENER_OPEN_DATA = "Hi, is this {businessName}? I was looking up {categoryPhrase} in {city}, ";
+const BODY_OPEN_DATA: Record<Lead["websiteStatus"], string> = {
+  NONE:
+    "and I couldn't find a website for you. Did I miss it? " +
+    "Most people around {area} check a business online before they call. " +
+    "I build fast, simple sites for local businesses—could I send you a quick 2-minute demo of what yours could look like?",
+  SOCIAL_ONLY:
+    "and I found your {platform} page, but no website. Did I miss it? " +
+    "People who want to see prices or book something often give up there. " +
+    "I build simple sites for local businesses—could I send you a quick demo of what one could look like for {businessName}?",
+  BROKEN:
+    "but your website didn't load for me—I got an error instead. " +
+    "I fix and rebuild sites for local businesses, usually within a week—would it be worth a quick look at what a working site could do for you?",
+  HTTP_NO_SSL: BODY.HTTP_NO_SSL,
+  ACTIVE:
+    "and I took a look at your website. " +
+    "I have a couple of quick ideas to get more calls and bookings out of it—mind if I send them over?",
+};
+
 /** Variables a cadence step's own script can use, e.g. "Hi, is this {businessName}?". */
 export const SCRIPT_VARIABLES = ["businessName", "reviewCount", "rating", "categoryPhrase", "city", "area", "platform"] as const;
 
@@ -87,6 +110,7 @@ export function buildScript(lead: PitchLead, template?: string | null): ScriptSe
     platform: socialPlatform(lead.websiteUrl) ?? "social media",
     rating: lead.rating !== null ? lead.rating.toFixed(1) : "",
   };
+  if (reviewsUnknown(lead)) template ||= OPENER_OPEN_DATA + BODY_OPEN_DATA[lead.websiteStatus];
   template ||= (lead.reviewCount >= 5 ? OPENER_REVIEWS : OPENER_NO_REVIEWS) + BODY[lead.websiteStatus];
 
   const segments: ScriptSegment[] = [];

@@ -20,6 +20,7 @@ import {
   type WeeklyHours,
 } from "@/lib/hours";
 import { timeAgo } from "@/lib/leads";
+import { isMapsSearch } from "@/lib/maps-url";
 import { unwrap } from "@/lib/result";
 import { OpenBadge, type HoursInfo } from "./badges";
 
@@ -102,9 +103,11 @@ export function LeadHours({
         </h3>
         {!draft && (
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="xs" onClick={fetchFromMaps} disabled={busy !== null}>
-              <Download /> {busy === "fetch" ? "Reading Maps…" : "Fetch from Maps"}
-            </Button>
+            {!isMapsSearch(lead.googleMapsUrl) && (
+              <Button variant="ghost" size="xs" onClick={fetchFromMaps} disabled={busy !== null}>
+                <Download /> {busy === "fetch" ? "Reading Maps…" : "Fetch from Maps"}
+              </Button>
+            )}
             <Button variant="ghost" size="xs" onClick={startEdit} disabled={busy !== null}>
               <Pencil /> {week ? "Edit" : "Add"}
             </Button>
