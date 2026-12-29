@@ -6,6 +6,7 @@ import { AlertTriangle, CheckCircle2, Database, ExternalLink, FileJson, FileSpre
 import { toast } from "sonner";
 import { unblockListing } from "@/app/actions";
 import { TopBar } from "@/components/dashboard/top-bar";
+import { LicenceCard } from "@/components/licence";
 import { Button } from "@/components/ui/button";
 import type { ImportReport, Table } from "@/lib/backup";
 import type { DataSummary } from "@/lib/data-summary";
@@ -286,6 +287,8 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
               </div>
             ))}
           </dl>
+
+          <LicenceCard />
 
           <Card title="Export" description="Downloads straight from this machine. No limits, no credits.">
             <div className="divide-y divide-border">

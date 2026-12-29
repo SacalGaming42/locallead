@@ -20,6 +20,8 @@ const settingsFile = join(dataDir, "settings.json");
 const logFile = join(dataDir, "locallead.log");
 const serverDir = join(process.resourcesPath, "server");
 const countries = require("./countries.json");
+// added by scripts/build-desktop.mjs; without a public key this copy has no trial and asks for no licence
+const { licencePublicKey = "", releaseDate = "" } = require("./package.json");
 
 let win = null;
 let server = null;
@@ -112,6 +114,9 @@ async function startServer(settings) {
     LEAD_CITY: settings.city,
     LEAD_BROWSER_CHANNEL: "msedge",
     LEAD_DESKTOP: "1",
+    LEAD_LICENCE_PUBLIC_KEY: licencePublicKey,
+    LEAD_RELEASE_DATE: releaseDate,
+    LEAD_LICENCE_FILE: join(dataDir, "licence.json"),
   });
   const child = utilityProcess.fork(join(serverDir, "server.js"), [], { cwd: serverDir, env, stdio: "pipe", serviceName: "LocalLead server" });
   server = child;
@@ -161,7 +166,8 @@ function buildMenu() {
         submenu: [
           { label: "Country and city…", click: changeRegion },
           { label: "Open data folder", click: () => shell.openPath(dataDir) },
-          { label: "Licences", click: () => shell.openPath(join(process.resourcesPath, "..", "THIRD-PARTY-LICENSES.txt")) },
+          ...(licencePublicKey ? [{ label: "Licence key…", click: () => loadApp("/data") }] : []),
+          { label: "Open source licences", click: () => shell.openPath(join(process.resourcesPath, "..", "THIRD-PARTY-LICENSES.txt")) },
           { type: "separator" },
           { role: "quit" },
         ],
@@ -196,10 +202,10 @@ async function changeRegion() {
   }
 }
 
-/** Opens the app's first page. Reloading while it loads aborts the first load, which is fine. */
-async function loadApp() {
+/** Opens a page of the app. Reloading while it loads aborts the first load, which is fine. */
+async function loadApp(path = "/") {
   try {
-    await win?.loadURL(origin);
+    await win?.loadURL(origin + path);
   } catch (e) {
     if (e.code !== "ERR_ABORTED") throw e;
   }

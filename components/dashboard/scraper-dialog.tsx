@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { WebsiteStatus } from "@prisma/client";
 import { AlertTriangle, CheckCircle2, CircleDollarSign, Loader2, Radar, Square } from "lucide-react";
+import Link from "next/link";
 import { toast } from "sonner";
+import { useLicence } from "@/components/licence";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -20,6 +22,7 @@ import {
   type MonthUsage,
 } from "@/lib/places-cost";
 import { WEBSITE_STATUSES, websiteLabel } from "@/lib/leads";
+import { searchRefusal } from "@/lib/licence-meta";
 import { REGION } from "@/lib/region";
 import { CATEGORY_PRESETS, MAX_LEADS_OPTIONS } from "@/lib/scrape-presets";
 import type { ScrapeSummary } from "@/lib/ingest";
@@ -129,6 +132,7 @@ export function ScraperDialog({
   }, [open, provider, status]);
 
   const running = status === "running";
+  const refused = searchRefusal(useLicence());
   const canRun = category.trim().length >= 2 && city.trim().length >= 2 && !running;
 
   async function run() {
@@ -219,7 +223,19 @@ export function ScraperDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {status === "idle" || status === "error" ? (
+        {refused && !running && status !== "done" ? (
+          <div className="space-y-4">
+            <p className="text-sm">{refused}</p>
+            <DialogFooter>
+              <Button variant="outline" size="lg" onClick={() => onOpenChange(false)}>
+                Close
+              </Button>
+              <Button size="lg" asChild>
+                <Link href="/data">Enter licence key</Link>
+              </Button>
+            </DialogFooter>
+          </div>
+        ) : status === "idle" || status === "error" ? (
           <form
             className="space-y-4"
             onSubmit={(e) => {

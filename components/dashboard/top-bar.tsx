@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ChevronDown, Moon, Radar, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
+import { LicencePill } from "@/components/licence";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
@@ -72,6 +73,7 @@ export function TopBar({
       {meta && <span className="hidden truncate text-xs text-muted-foreground tabular-nums lg:inline">{meta}</span>}
 
       <div className="ml-auto flex items-center gap-1.5">
+        <LicencePill />
         {onFindLeads && (
           <Button size="lg" onClick={onFindLeads}>
             <Radar /> Find new leads

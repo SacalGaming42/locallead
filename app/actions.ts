@@ -61,6 +61,8 @@ import { isWeeklyHours, type WeeklyHours } from "@/lib/hours";
 import { refreshLeadHours, setManualHours } from "@/lib/lead-hours";
 import { monthUsage } from "@/lib/api-usage";
 import { matchingLeadIds, queryLeads, type LeadPage } from "@/lib/lead-query";
+import { enterKey } from "@/lib/licence";
+import type { LicenceState } from "@/lib/licence-meta";
 import type { MonthUsage } from "@/lib/places-cost";
 import { CRM_STATUSES } from "@/lib/leads";
 import {
@@ -292,6 +294,12 @@ export async function removeLeads(ids: string[]): Promise<Result<{ deleted: numb
 export async function unblockListing(id: string): Promise<Result<number>> {
   assertId(id);
   return result(() => unblock(id), "Couldn't unblock; nothing was changed");
+}
+
+/** Check and keep a licence key (Windows app only). */
+export async function enterLicenceKey(text: string): Promise<Result<LicenceState>> {
+  if (typeof text !== "string" || text.length > 5000) return { ok: false, error: "That's too long to be a licence key." };
+  return enterKey(text);
 }
 
 // ── Tasks ─────────────────────────────────────────────────────────

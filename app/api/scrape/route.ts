@@ -4,6 +4,8 @@
  * Stream lines: {"type":"progress",...} … then {"type":"done","summary":{…}} or {"type":"error","message":"…"}
  */
 import { runScrapeJob } from "@/lib/ingest";
+import { licenceState } from "@/lib/licence";
+import { searchRefusal } from "@/lib/licence-meta";
 import { MAX_RESULTS_CAP, ScrapeBlockedError, type ScrapeProgress } from "@/lib/scraper";
 import { buildLocation, resolveCategory } from "@/lib/scrape-presets";
 
@@ -36,6 +38,8 @@ export async function POST(request: Request) {
   if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > MAX_RESULTS_CAP)
     return bad(`maxResults must be 1–${MAX_RESULTS_CAP}`);
   if (body.source !== undefined && body.source !== "google" && body.source !== "overture") return bad("Unknown source");
+  const refused = searchRefusal(licenceState());
+  if (refused) return bad(refused, 402);
   if (running) return bad("A scrape is already running — wait for it to finish.", 409);
 
   const { query, category } = resolveCategory(categoryInput);
