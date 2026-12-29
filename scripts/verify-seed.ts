@@ -5,6 +5,7 @@
 import "./pin-region"; // first
 import { PrismaClient } from "@prisma/client";
 import { computeOpportunityScore, scoreTier, type ScoreInput } from "../lib/scoring";
+import { mapsSearchUrl } from "../lib/maps-url";
 import { normalizePhone } from "../lib/phone";
 
 const prisma = new PrismaClient();
@@ -17,7 +18,9 @@ function check(name: string, actual: unknown, expected: unknown) {
 }
 
 const PHONE = "+40215550101";
-const s = (i: ScoreInput) => computeOpportunityScore(i);
+const LISTING = "https://www.google.com/maps/place/?q=place_id:ChIJtest";
+const s = (i: Omit<ScoreInput, "googleMapsUrl">) => computeOpportunityScore({ ...i, googleMapsUrl: LISTING });
+const open = (i: Omit<ScoreInput, "googleMapsUrl">) => computeOpportunityScore({ ...i, googleMapsUrl: mapsSearchUrl("Test", "Bucharest") });
 
 function scoringCases() {
   console.log("\n— Scoring rules (pure function) —");
@@ -31,6 +34,12 @@ function scoringCases() {
   check("NONE + 10 rev, no phone = 45", s({ websiteStatus: "NONE", rating: 4.5, reviewCount: 10, phone: "" }), 45);
   check("NONE + 20 rev, null rating, phone = 60", s({ websiteStatus: "NONE", rating: null, reviewCount: 20, phone: PHONE }), 60);
   check("whitespace phone counts as empty", s({ websiteStatus: "ACTIVE", rating: null, reviewCount: 0, phone: "   " }), 0);
+  const none = { rating: null, reviewCount: 0, phone: PHONE };
+  check("Google listing without reviews keeps its score", s({ websiteStatus: "NONE", ...none }), 60);
+  check("open data: social page + phone = 85", open({ websiteStatus: "SOCIAL_ONLY", ...none }), 85);
+  check("open data: no website found + phone = 70", open({ websiteStatus: "NONE", ...none }), 70);
+  check("open data: working website + phone = 25", open({ websiteStatus: "ACTIVE", ...none }), 25);
+  check("open data whose reviews became known scores like any other", open({ websiteStatus: "NONE", rating: 4.5, reviewCount: 60, phone: PHONE }), 100);
 
   console.log("\n— Tier cutoffs (Hot ≥ 75, Warm 45–74, Cold < 45) —");
   check("100 → HOT", scoreTier(100), "HOT");

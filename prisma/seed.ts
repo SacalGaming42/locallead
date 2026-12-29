@@ -380,6 +380,7 @@ async function main() {
 
   const data = LEADS.map((l, i) => {
     const phone = normalizePhone(l.phone);
+    const googleMapsUrl = `https://www.google.com/maps/place/?q=place_id:ChIJmock${String(i + 1).padStart(3, "0")}-${slugify(l.businessName)}`;
     return {
       businessName: l.businessName,
       category: l.category,
@@ -387,7 +388,7 @@ async function main() {
       neighborhood: l.neighborhood,
       address: l.address,
       phone,
-      googleMapsUrl: `https://www.google.com/maps/place/?q=place_id:ChIJmock${String(i + 1).padStart(3, "0")}-${slugify(l.businessName)}`,
+      googleMapsUrl,
       websiteUrl: l.websiteUrl ?? null,
       websiteStatus: l.websiteStatus,
       rating: l.rating,
@@ -397,6 +398,7 @@ async function main() {
         rating: l.rating,
         reviewCount: l.reviewCount,
         phone,
+        googleMapsUrl,
       }),
       crmStatus: l.crmStatus ?? "NEW",
       callNotes: l.callNotes ?? null,

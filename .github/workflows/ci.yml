@@ -49,6 +49,7 @@ jobs:
       - name: Checks
         run: |
           npm run check:helpers
+          npm run check:open-data
           npm run check:backup
           npm run db:verify
           npm run db:verify-ingest

@@ -8,6 +8,7 @@
  *   --all      also re-check leads already checked (default: only never-checked leads)
  */
 import { prisma } from "../lib/db";
+import { mapsSearchUrl } from "../lib/maps-url";
 import { serializeHours } from "../lib/hours";
 import { fetchListingHours, resnapOpenCallTasks } from "../lib/lead-hours";
 
@@ -23,7 +24,8 @@ async function main() {
     where: {
       openingHours: null,
       ...(all ? {} : { hoursUpdatedAt: null }),
-      NOT: { googleMapsUrl: { contains: "ChIJmock" } }, // seed data has no real listing
+      // seed data and leads from open data have no Google listing
+      NOT: [{ googleMapsUrl: { contains: "ChIJmock" } }, { googleMapsUrl: { startsWith: mapsSearchUrl("", "") } }],
     },
     orderBy: { opportunityScore: "desc" },
     take: limit,

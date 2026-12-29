@@ -17,6 +17,7 @@ The app discovers local businesses via Google Maps and directory scraping that e
 - `Lead.phone` is stored in E.164 (`lib/phone.ts`). `Lead.googleMapsUrl` is unique. Ingest and import deduplicate on either one.
 - `Lead.opportunityScore` (0-100) is computed on ingest by `lib/scoring.ts`.
 - `Lead.doNotCall` leads are skipped by cadence call steps. The flag must never get lost: import carries it over, and deleting such a lead (`lib/delete-leads.ts`) leaves a `BlockedListing` that ingest and import check.
+- Leads from open data have a Maps *search* link (`isMapsSearch` in `lib/maps-url.ts`) and no reviews. "Not known" isn't "none": use `reviewsUnknown` (`lib/scoring.ts`), and never claim to have seen their Google listing.
 - A listing without a website link only means "no website" when it loaded fully (`RawBusiness.websiteUnread`).
 
 ## 4. Core MVP Features

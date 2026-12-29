@@ -64,7 +64,13 @@ export function ScorePill({ score, className }: { score: number; className?: str
   );
 }
 
-export function RatingCell({ rating, reviews }: { rating: number | null; reviews: number }) {
+export function RatingCell({ rating, reviews, unknown }: { rating: number | null; reviews: number; unknown?: boolean }) {
+  if (unknown)
+    return (
+      <span className="text-muted-foreground" title="This lead comes from open data, which has no reviews">
+        No review data
+      </span>
+    );
   if (rating === null) return <span className="text-muted-foreground">No reviews</span>;
   return (
     <span className="inline-flex items-center gap-1 tabular-nums">

@@ -9,6 +9,7 @@ import { BACKUP_FORMAT, exportBackup, importBackup } from "../lib/backup";
 import { createCadence, enrolLeads } from "../lib/cadences";
 import { deleteLeads, listBlocked, unblock } from "../lib/delete-leads";
 import { ingestResults } from "../lib/ingest";
+import { mapsSearchUrl } from "../lib/maps-url";
 import type { RawBusiness } from "../lib/scraper";
 import { ensureCallTasks } from "../lib/tasks";
 
@@ -47,8 +48,27 @@ const listing = (key: string, phone: string | null): RawBusiness => ({
 const search = (...results: RawBusiness[]) =>
   ingestResults(results, { location: "Bucharest", category: "Test", classify: async () => ({ websiteUrl: null, websiteStatus: "NONE" }) });
 
+/** A do-not-call lead from open data: its Maps link is a search that spells out the name and address. */
+async function openDataBlock() {
+  const phone = "+40215559977";
+  const googleMapsUrl = mapsSearchUrl("Verify Privat SRL", "Strada Secreta 7, București");
+  const clean = () => Promise.all([prisma.lead.deleteMany({ where: { phone } }), prisma.blockedListing.deleteMany({ where: { phone } })]);
+  await clean();
+  try {
+    const l = await prisma.lead.create({ data: { ...fields("open", phone, { doNotCall: true }), googleMapsUrl } });
+    await deleteLeads([l.id]);
+    const block = await prisma.blockedListing.findFirstOrThrow({ where: { phone } });
+    check("open data: the block keeps no name or address", !/privat|secreta/i.test(decodeURIComponent(block.googleMapsUrl)), block);
+    const s = await search({ ...listing("open", phone), googleMapsUrl });
+    check("open data: a deleted do-not-call business stays out", s.blocked === 1 && s.inserted === 0, s);
+  } finally {
+    await clean();
+  }
+}
+
 async function main() {
   await cleanup();
+  await openDataBlock();
 
   // ── import ────────────────────────────────────────────────────
   await prisma.lead.create({ data: fields("a", "+40215559901", { doNotCall: true }) });

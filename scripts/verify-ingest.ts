@@ -134,6 +134,27 @@ async function main() {
   check("listing that didn't load: known lead keeps its website", (await web("up")).websiteStatus === "ACTIVE");
   check("listing that didn't load: no new lead marked no website", s.unread === 1 && s.inserted === 0 && s.breakdownByStatus.NONE === 0, JSON.stringify(s));
 
+  // 9. open data: a missing website is looked for, and never overrules what is known
+  const looked: string[] = [];
+  const find = async ({ name }: { name: string }) => {
+    looked.push(name);
+    return name === "Has Site" ? { websiteUrl: "https://found.ro/", websiteStatus: "ACTIVE" as const } : null;
+  };
+  stubStatus["https://facebook.com/x"] = "SOCIAL_ONLY";
+  stubStatus["https://dead.ro"] = "BROKEN";
+  const open = (key: string, businessName: string, websiteUrl: string | null) =>
+    raw({ businessName, googleMapsUrl: PREFIX + key, websiteUrl, searchForWebsite: true, rating: null, reviewCount: 0 });
+  await ingestResults(
+    [open("o1", "Has Site", "https://facebook.com/x"), open("o2", "Only Facebook", "https://facebook.com/x"), open("o3", "Nothing", null), open("o4", "Dead Link", "https://dead.ro"), open("o5", "Listed Site", "https://listed.ro")],
+    { ...ctx, find },
+  );
+  const statuses = await Promise.all(["o1", "o2", "o3", "o4", "o5"].map(async (k) => (await web(k)).websiteStatus));
+  check("a site that turns up beats the Facebook page", statuses[0] === "ACTIVE" && (await web("o1")).websiteUrl === "https://found.ro/", statuses.join());
+  check("nothing turns up: what the listing says", statuses.slice(1).join() === "SOCIAL_ONLY,NONE,BROKEN,ACTIVE", statuses.join());
+  check("a listed site that works isn't looked for", !looked.includes("Listed Site") && looked.length === 4, looked.join());
+  await ingestResults([open("up", "Site Up", null)], { ...ctx, find });
+  check("open data doesn't take a known website away", (await web("up")).websiteUrl === "https://up.ro");
+
   await cleanup();
   console.log(failures === 0 ? "\nALL INGEST CHECKS PASSED" : `\n${failures} FAILED`);
   if (failures) process.exitCode = 1;
