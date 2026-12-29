@@ -1,9 +1,9 @@
 import type { NextConfig } from "next";
-import { REGION, regionEnv } from "./lib/region";
+import "./lib/region"; // stops with a clear message when a LEAD_* setting in .env is wrong
 
 const nextConfig: NextConfig = {
-  // LEAD_* from .env, checked and with defaults filled in, for the server and the browser alike
-  env: regionEnv(REGION),
+  // the desktop app ships a self-contained server (scripts/build-desktop.mjs)
+  output: process.env.LOCALLEAD_DESKTOP === "1" ? "standalone" : undefined,
   // No other site may show LocalLead in a frame: with no login, a hidden frame could trick you into clicking
   // Delete or Import here while you think you're clicking on that site. X-Frame-Options is for old browsers.
   headers: async () => [

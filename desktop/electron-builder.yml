@@ -1,0 +1,28 @@
+appId: app.locallead.desktop
+productName: LocalLead
+directories:
+  output: ../build/installer
+files:
+  - "*.cjs"
+  - "setup.*"
+  - countries.json
+  - package.json
+# the server and its node_modules, put together and checked by scripts/build-desktop.mjs
+extraResources:
+  - from: ../build/server
+    to: server
+    filter: ["**/*"]
+  # on its own line because electron-builder leaves node_modules out of a folder it copies
+  - from: ../build/server/node_modules
+    to: server/node_modules
+    filter: ["**/*"]
+win:
+  icon: icon.ico
+  target: [{ target: nsis, arch: [x64] }]
+nsis:
+  oneClick: true
+  perMachine: false # no administrator password needed
+  artifactName: LocalLead-Setup-${version}.${ext}
+  # uninstalling must never delete someone's leads
+  deleteAppDataOnUninstall: false
+publish: null

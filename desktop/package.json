@@ -1,0 +1,14 @@
+{
+  "name": "locallead-desktop",
+  "productName": "LocalLead",
+  "version": "0.0.0",
+  "private": true,
+  "description": "LocalLead for Windows: the app and its server in one window.",
+  "author": "LocalLead",
+  "license": "MIT",
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  }
+}

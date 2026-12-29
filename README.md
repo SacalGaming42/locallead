@@ -192,10 +192,12 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | `npm run check:backup` | the copy setup makes before a database update (uses a throwaway database) |
 | `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `dnc`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
 | `npm run websites:recheck` | re-check the website of every BROKEN lead (dry run; `-- --apply` to save) |
+| `npm run desktop:build` | the Windows installer, in `build/installer/` (on Windows only; it isn't signed) |
+| `npm run check:desktop` / `check:desktop-db` | clicks through the packaged app / checks its database updates (throwaway data) |
 | `npm run db:seed` | demo data; refuses if the database has leads (`SEED_FORCE=1` replaces everything) |
 
 CI runs setup, checks, a build and a smoke test on macOS, Windows and Linux on every push (`.github/workflows/ci.yml`).
 
 ## License
 
-[MIT](LICENSE). Use the lead finder responsibly: the headless-browser mode reads Google Maps like a person would, which Google's terms don't allow for automated use, so keep it to small searches for your own prospecting, or use the Places API.
+[MIT](LICENSE). Use the lead finder responsibly: the headless-browser mode reads Google Maps like a person would, which Google's terms don't allow for automated use, so keep it to small searches for your own prospecting. The Places API has its own terms, which limit saving business details.

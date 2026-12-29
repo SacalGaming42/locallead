@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'" />
+    <title>LocalLead</title>
+    <style>
+      :root { color-scheme: light dark; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; }
+      body { margin: 0; padding: 28px 32px; }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      p { margin: 0 0 20px; opacity: 0.75; }
+      label { display: block; font-weight: 600; margin-bottom: 4px; }
+      select, input { width: 100%; box-sizing: border-box; padding: 8px; margin-bottom: 16px; font: inherit; }
+      button { font: inherit; font-weight: 600; padding: 9px 18px; }
+      small { display: block; margin-top: 14px; opacity: 0.7; }
+    </style>
+  </head>
+  <body>
+    <h1>Where are your leads?</h1>
+    <p>This sets phone numbers, opening hours and currency.</p>
+    <form id="form">
+      <label for="country">Country</label>
+      <select id="country" required></select>
+      <label for="city">City (optional)</label>
+      <input id="city" maxlength="100" placeholder="What Find new leads starts with" />
+      <button>Continue</button>
+    </form>
+    <small>You can change this later under File, Country and city. Your leads stay on this computer.</small>
+    <script src="setup.js"></script>
+  </body>
+</html>

@@ -51,6 +51,7 @@ jobs:
           npm run check:helpers
           npm run check:open-data
           npm run check:backup
+          npm run check:desktop-db
           npm run db:verify
           npm run db:verify-ingest
           npm run db:verify-activity

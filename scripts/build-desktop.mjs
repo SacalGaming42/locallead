@@ -1,0 +1,76 @@
+#!/usr/bin/env node
+/**
+ * Builds the Windows installer: npm run desktop:build → build/installer/LocalLead-Setup-<version>.exe
+ *
+ * Next.js puts a self-contained server in .next/standalone. This copies it to build/server without anything that is
+ * yours (.env, databases, notes), refuses to go on if something slipped through, and packs it with desktop/.
+ */
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { basename, dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const standalone = join(root, ".next", "standalone");
+const out = join(root, "build", "server");
+const { version } = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+
+function run(cmd, cwd = root, env = {}) {
+  console.log(`\n$ ${cmd}`);
+  const r = spawnSync(cmd, { cwd, stdio: "inherit", shell: true, env: { ...process.env, ...env } });
+  if (r.status !== 0) {
+    console.error(`\n✗ "${cmd}" failed (exit ${r.status ?? r.signal})`);
+    process.exit(1);
+  }
+}
+
+if (process.platform !== "win32") {
+  console.error("✗ The installer is for Windows and has to be built on Windows.");
+  process.exit(1);
+}
+
+run("npx next build", root, { LOCALLEAD_DESKTOP: "1" });
+
+// 1. The server: only these parts of .next/standalone, never the whole folder
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+for (const part of ["server.js", "package.json", ".next", "node_modules"]) cpSync(join(standalone, part), join(out, part), { recursive: true, dereference: true });
+cpSync(join(root, ".next", "static"), join(out, ".next", "static"), { recursive: true });
+// Next.js only copies the files it sees Playwright import; it also reads others by name (browsers.json)
+for (const p of ["playwright", "playwright-core"]) cpSync(join(root, "node_modules", p), join(out, "node_modules", p), { recursive: true });
+cpSync(join(root, "prisma", "migrations"), join(out, "prisma", "migrations"), { recursive: true });
+
+// 2. Nothing private may ship, and nothing the server needs may be missing
+const files = readdirSync(out, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name));
+const isPrivate = (f) => /^\.env/i.test(basename(f)) || /\.(db|sqlite3?|pem|pfx|key)(-journal|-wal|-shm)?$/i.test(f);
+const leaked = files.filter(isPrivate).map((f) => relative(out, f));
+const envFile = join(root, ".env");
+const secrets = existsSync(envFile)
+  ? [...readFileSync(envFile, "utf8").matchAll(/^[ \t]*GOOGLE_PLACES_API_KEY[ \t]*=[ \t]*["']?([^"'\s#]{8,})/gm)].map((m) => m[1])
+  : [];
+if (secrets.length)
+  for (const f of files) {
+    const bytes = readFileSync(f);
+    if (secrets.some((s) => bytes.includes(s))) leaked.push(`${relative(out, f)} (contains your Places API key)`);
+  }
+if (leaked.length) {
+  console.error(`✗ These must not be in the installer:\n  ${leaked.join("\n  ")}`);
+  process.exit(1);
+}
+for (const need of ["query_engine-windows.dll.node", "migration.sql", "browsers.json"])
+  if (!files.some((f) => basename(f) === need)) {
+    console.error(`✗ ${need} is missing from the server`);
+    process.exit(1);
+  }
+
+// 3. The window around it
+run("npx tsx scripts/desktop-countries.ts");
+if (!existsSync(join(root, "desktop", "node_modules"))) run("npm ci --no-audit --no-fund", join(root, "desktop"));
+run(`npx electron-builder --win --publish never -c.extraMetadata.version=${version}`, join(root, "desktop"));
+const count = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).length;
+const packed = count(join(root, "build", "installer", "win-unpacked", "resources", "server"));
+if (packed !== files.length) {
+  console.error(`✗ The installer holds ${packed} of the server's ${files.length} files`);
+  process.exit(1);
+}
+console.log(`\n✓ build/installer/LocalLead-Setup-${version}.exe`);
