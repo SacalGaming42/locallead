@@ -16,6 +16,12 @@ extraResources:
   - from: ../build/server/node_modules
     to: server/node_modules
     filter: ["**/*"]
+# next to LocalLead.exe, where Electron's own licences are
+extraFiles:
+  - from: ../LICENSE
+    to: LICENSE.txt
+  - from: ../build/THIRD-PARTY-LICENSES.txt
+    to: THIRD-PARTY-LICENSES.txt
 win:
   icon: icon.ico
   target: [{ target: nsis, arch: [x64] }]

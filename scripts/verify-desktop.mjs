@@ -47,6 +47,13 @@ async function appWindow(app) {
 
 let app;
 try {
+  const licences = join(dirname(exe), "THIRD-PARTY-LICENSES.txt");
+  const listed = existsSync(licences) ? readFileSync(licences, "utf8") : "";
+  check(
+    "the licences are included",
+    ["\nnext ", "\nreact ", "\n@prisma/client ", "\nplaywright-core ", "\nhyparquet ", "\ninter font"].every((n) => listed.includes(n)) && existsSync(join(dirname(exe), "LICENSE.txt")),
+  );
+
   // ── first start, as a customer in the US ──────────────────────
   app = await start();
   const setup = await app.firstWindow();

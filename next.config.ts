@@ -4,6 +4,8 @@ import "./lib/region"; // stops with a clear message when a LEAD_* setting in .e
 const nextConfig: NextConfig = {
   // the desktop app ships a self-contained server (scripts/build-desktop.mjs)
   output: process.env.LOCALLEAD_DESKTOP === "1" ? "standalone" : undefined,
+  // the app has no pictures to resize, so it needs no image service and the desktop app no image library (sharp)
+  images: { unoptimized: true },
   // No other site may show LocalLead in a frame: with no login, a hidden frame could trick you into clicking
   // Delete or Import here while you think you're clicking on that site. X-Frame-Options is for old browsers.
   headers: async () => [
