@@ -19,6 +19,8 @@
 
 # production
 /build
+/desktop/node_modules
+/desktop/countries.json
 
 # misc
 .DS_Store

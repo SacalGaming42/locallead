@@ -325,7 +325,7 @@ function regionTests() {
   eq("UK means GB", resolveRegion({ LEAD_COUNTRY: "UK" }).currency, "GBP");
   const us = resolveRegion({ LEAD_COUNTRY: "US", LEAD_TIME_ZONE: "America/Chicago", LEAD_CITY: "Austin, TX", LEAD_AREAS: "Downtown, Hyde Park,, Downtown" });
   eq("US with overrides", [us.timeZone, us.currency, us.city, us.areas], ["America/Chicago", "USD", "Austin, TX", ["Downtown", "Hyde Park"]]);
-  for (const r of [ro, cluj, de, us]) eq(`${r.country} survives the trip through next.config`, resolveRegion(regionEnv(r)), r);
+  for (const r of [ro, cluj, de, us]) eq(`${r.country} survives the trip to the browser`, resolveRegion(regionEnv(r)), r);
   throws("bad country", { LEAD_COUNTRY: "XX" }, "LEAD_COUNTRY");
   throws("bad time zone", { LEAD_TIME_ZONE: "Mars/Base" }, "LEAD_TIME_ZONE");
   throws("bad currency", { LEAD_CURRENCY: "euros" }, "LEAD_CURRENCY");

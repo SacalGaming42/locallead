@@ -1,0 +1,123 @@
+#!/usr/bin/env node
+/**
+ * Starts the packaged Windows app the way a customer would and clicks through it: npm run check:desktop
+ * Build it first (npm run desktop:build). Uses a throwaway data folder, never your own leads.
+ *   -- --exe=<path>     test an installed copy instead of build/installer/win-unpacked
+ *   -- --search         also run one live Google Maps search for 2 listings
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { _electron } from "playwright";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const arg = process.argv.find((a) => a.startsWith("--exe="))?.slice(6);
+const exe = arg ?? join(root, "build", "installer", "win-unpacked", "LocalLead.exe");
+const shot = process.argv.find((a) => a.startsWith("--shots="))?.slice(8);
+const data = mkdtempSync(join(tmpdir(), "locallead-app-"));
+let failed = 0;
+
+function check(name, ok, detail) {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || detail === undefined ? "" : `  → ${JSON.stringify(detail)}`}`);
+  if (!ok) failed++;
+}
+
+/** No Node, npm or project settings: a customer has none of them. */
+function start() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(npm_|node|DATABASE_URL|LEAD_|GOOGLE_)/i.test(k)));
+  const windows = env.SystemRoot ?? "C:\\Windows";
+  for (const k of Object.keys(env)) if (k.toLowerCase() === "path") delete env[k];
+  return _electron.launch({ executablePath: exe, env: { ...env, PATH: `${windows}\\System32;${windows}`, LOCALLEAD_DATA_DIR: data, DATABASE_URL: "file:C:/nope/wrong.db" }, timeout: 60_000 });
+}
+/** The window that shows the app (not the first-start one). */
+async function appWindow(app) {
+  for (let i = 0; i < 300; i++) {
+    const w = app.windows().find((p) => p.url().startsWith("http://127.0.0.1:"));
+    if (w) {
+      await w.waitForLoadState("networkidle");
+      return w;
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error("The main window didn't open");
+}
+
+let app;
+try {
+  // ── first start, as a customer in the US ──────────────────────
+  app = await start();
+  const setup = await app.firstWindow();
+  await setup.waitForSelector("#country option:nth-child(2)", { state: "attached" });
+  check("first start asks for the country", (await setup.locator("#country option").count()) > 40);
+  if (shot) await setup.screenshot({ path: join(shot, "setup.png") });
+  await setup.selectOption("#country", "US");
+  await setup.fill("#city", "Austin, TX");
+  await setup.click("button");
+  let page = await appWindow(app);
+  const errors = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(String(e)));
+  const origin = new URL(page.url()).origin;
+
+  for (const path of ["/", "/tasks", "/cadences", "/deals", "/calls", "/reports", "/data"]) {
+    const res = await page.goto(origin + path);
+    await page.waitForLoadState("networkidle");
+    check(`${path} opens`, res.status() === 200);
+  }
+  if (shot) await page.screenshot({ path: join(shot, "data.png") });
+  const region = await page.evaluate(() => globalThis.__LEAD_REGION__);
+  check("one build works for another country", region.LEAD_COUNTRY === "US" && region.LEAD_CURRENCY === "USD" && region.LEAD_CITY === "Austin, TX", region);
+  const text = await page.locator("body").innerText();
+  check("the Data page shows it", /United States/.test(text));
+  check("nothing sends customers to files they don't have", !/\.env|npm run|GOOGLE_PLACES/.test(text));
+
+  await page.goto(origin);
+  await page.getByRole("button", { name: /find new leads/i }).first().click();
+  check("the lead finder starts with the chosen city", (await page.locator("input").evaluateAll((els) => els.map((e) => e.value))).includes("Austin, TX"));
+  if (shot) await page.screenshot({ path: join(shot, "app.png") });
+  check("pages can't reach Node", (await page.evaluate(() => typeof globalThis.require + typeof globalThis.process)) === "undefinedundefined");
+  check("no errors in the pages", errors.length === 0, errors);
+
+  if (process.argv.includes("--search")) {
+    const lines = await page.evaluate(async () => {
+      const r = await fetch("/api/scrape", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ category: "Dentist", city: "Austin, TX", maxResults: 2 }) });
+      return r.text();
+    });
+    const db = new DatabaseSync(join(data, "leads.db"));
+    const leads = db.prepare("SELECT phone FROM Lead").all();
+    db.close();
+    check("a live search saves leads, using Edge", leads.length > 0 && leads.every((l) => l.phone === "" || l.phone.startsWith("+1")), lines.slice(-600));
+  }
+  await app.close();
+
+  // ── second start remembers everything ─────────────────────────
+  const db = new DatabaseSync(join(data, "leads.db"));
+  db.exec("INSERT INTO LeadList (id, name, updatedAt) VALUES ('l1', 'Still here', 0)");
+  db.close();
+  app = await start();
+  page = await appWindow(app);
+  check("the second start goes straight to the app", (await page.evaluate(() => globalThis.__LEAD_REGION__?.LEAD_COUNTRY)) === "US");
+  check("at the same address, so filters and theme are kept", new URL(page.url()).origin === origin);
+  await app.close();
+  app = null;
+  await new Promise((r) => setTimeout(r, 1500));
+  check("the server stops with the app", await fetch(origin, { signal: AbortSignal.timeout(2000) }).then(() => false, () => true));
+} catch (e) {
+  check("the app runs", false, e.message);
+  // it may be showing an error message, which would block a normal close; /T includes its server
+  if (app) spawnSync("taskkill", ["/PID", String(app.process().pid), "/T", "/F"]);
+  await new Promise((r) => setTimeout(r, 1000));
+} finally {
+  const log = join(data, "locallead.log");
+  if (failed && existsSync(log)) console.log(`\n— locallead.log —\n${readFileSync(log, "utf8").slice(-3000)}`);
+  try {
+    rmSync(data, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  } catch (e) {
+    console.log(`(couldn't delete ${data}: ${e.code})`);
+  }
+}
+console.log(failed ? `\n${failed} CHECK(S) FAILED` : "\nALL DESKTOP CHECKS PASSED");
+process.exit(failed ? 1 : 0);

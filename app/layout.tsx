@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Inter } from "next/font/google";
+import Script from "next/script";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -26,6 +27,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={cn("h-full antialiased font-sans", inter.variable, geistMono.variable)}
     >
       <body className="min-h-full flex flex-col">
+        {/* country, time zone and currency for the browser: see lib/region.ts */}
+        <Script src="/region.js" strategy="beforeInteractive" />
         <ThemeProvider>
           <TooltipProvider delayDuration={300}>{children}</TooltipProvider>
           <Toaster position="bottom-left" />

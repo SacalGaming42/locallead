@@ -143,7 +143,7 @@ When an update changes the database, setup first saves a copy in `prisma/backups
 Click **Find new leads**, type what (for example "dentist") and where (for example "Sector 1, Bucharest").
 
 - **Default: headless browser.** Free and needs no account. It reads Google Maps the way a browser does, so keep searches small. Google can block heavy use, and automated reading of Maps is against Google's terms, so use it for your own prospecting only.
-- **Optional: Google Places API.** Faster and within Google's rules. Put your own key in the `.env` file:
+- **Optional: Google Places API.** Faster, and an official Google service, but its terms also limit saving business details from it. Read them before you rely on it. Put your own key in the `.env` file:
 
   ```
   GOOGLE_PLACES_API_KEY="your-key"
@@ -186,10 +186,12 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | `npm run check:backup` | the copy setup makes before a database update (uses a throwaway database) |
 | `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `dnc`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
 | `npm run websites:recheck` | re-check the website of every BROKEN lead (dry run; `-- --apply` to save) |
+| `npm run desktop:build` | the Windows installer, in `build/installer/` (on Windows only; it isn't signed) |
+| `npm run check:desktop` / `check:desktop-db` | clicks through the packaged app / checks its database updates (throwaway data) |
 | `npm run db:seed` | demo data; refuses if the database has leads (`SEED_FORCE=1` replaces everything) |
 
 CI runs setup, checks, a build and a smoke test on macOS, Windows and Linux on every push (`.github/workflows/ci.yml`).
 
 ## License
 
-[MIT](LICENSE). Use the lead finder responsibly: the headless-browser mode reads Google Maps like a person would, which Google's terms don't allow for automated use, so keep it to small searches for your own prospecting, or use the Places API.
+[MIT](LICENSE). Use the lead finder responsibly: the headless-browser mode reads Google Maps like a person would, which Google's terms don't allow for automated use, so keep it to small searches for your own prospecting. The Places API has its own terms, which limit saving business details.

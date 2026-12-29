@@ -10,11 +10,15 @@
  * and fall back to class names.
  */
 import type { Browser, Page } from "playwright";
+import { IS_DESKTOP } from "../desktop";
 import { parseHoursRows, parseHoursSummary, type WeeklyHours } from "../hours";
 import { canonicalMapsUrl } from "../maps-url";
 import { REGION, acceptLanguage } from "../region";
 import { USER_AGENT } from "../website-checker";
 import { ScrapeBlockedError, type DiscoverOptions, type RawBusiness } from "../scraper";
+
+/** The desktop app sets LEAD_BROWSER_CHANNEL to use the installed Edge instead of a downloaded Chromium. */
+const LAUNCH = { headless: true, channel: process.env.LEAD_BROWSER_CHANNEL || undefined };
 
 const NAV_TIMEOUT = 30_000;
 const DETAIL_TIMEOUT = 10_000;
@@ -31,7 +35,7 @@ async function assertNotBlocked(page: Page) {
   const url = page.url();
   if (/\/sorry\/|recaptcha/i.test(url)) {
     throw new ScrapeBlockedError(
-      "Google is showing a CAPTCHA (unusual traffic). Stopped — wait a while before retrying, or set GOOGLE_PLACES_API_KEY to use the Places API.",
+      `Google is showing a CAPTCHA (unusual traffic). Stopped — wait a while before retrying${IS_DESKTOP ? "" : ", or set GOOGLE_PLACES_API_KEY to use the Places API"}.`,
     );
   }
   const blocked = await page
@@ -308,8 +312,8 @@ export async function scrapeGoogleMaps(opts: DiscoverOptions): Promise<RawBusine
   opts.signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    opts.onProgress?.({ phase: "starting", message: "Launching headless Chromium…" });
-    browser = await chromium.launch({ headless: true });
+    opts.onProgress?.({ phase: "starting", message: "Starting the browser…" });
+    browser = await chromium.launch(LAUNCH);
     const context = await browser.newContext({
       locale: `${REGION.language}-${REGION.country}`,
       timezoneId: REGION.timeZone,
@@ -389,7 +393,7 @@ export async function readListingsHours(
   const onAbort = () => browser?.close().catch(() => {});
   opts.signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch(LAUNCH);
     const context = await browser.newContext({
       locale: `${REGION.language}-${REGION.country}`,
       timezoneId: REGION.timeZone,

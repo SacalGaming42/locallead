@@ -11,6 +11,8 @@ const eslintConfig = defineConfig([
     ".next/**",
     "out/**",
     "build/**",
+    // plain Node and Electron, not part of the Next.js app
+    "desktop/**",
     "next-env.d.ts",
   ]),
 ]);

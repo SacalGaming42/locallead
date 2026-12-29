@@ -2,8 +2,8 @@
  * Where the leads are: country, time zone, currency, language and area shortcuts. Client-safe.
  *
  * Set with LEAD_* in .env (see .env.example). LEAD_COUNTRY picks the defaults, the rest override them.
- * next.config.ts writes the resolved values into the build, so the server and the browser always agree;
- * a change in .env takes effect when the app is built and started again (npm run app).
+ * The server reads them when it starts, so one build works for every country. The browser gets the server's
+ * resolved values from /region.js, which loads before the app does, so the two always agree.
  */
 import { isSupportedCountry, type CountryCode } from "libphonenumber-js/min";
 
@@ -91,6 +91,9 @@ const COUNTRY_DEFAULTS: Record<string, [currency: string, timeZone?: string]> = 
   ZA: ["ZAR", "Africa/Johannesburg"],
 };
 
+/** Countries that work without further settings (the desktop app offers these on first start). */
+export const COUNTRY_CODES = Object.keys(COUNTRY_DEFAULTS);
+
 const isTimeZone = (tz: string) => {
   try {
     new Intl.DateTimeFormat("en", { timeZone: tz });
@@ -135,7 +138,7 @@ export function resolveRegion(env: RegionEnv): Region {
   };
 }
 
-/** The resolved region as env values, for next.config.ts. */
+/** The resolved region as env values, for /region.js. */
 export function regionEnv(r: Region): Record<keyof RegionEnv, string> {
   return {
     LEAD_COUNTRY: r.country,
@@ -146,14 +149,21 @@ export function regionEnv(r: Region): Record<keyof RegionEnv, string> {
   };
 }
 
-// each name is spelled out because Next.js replaces `process.env.NAME` as text
-export const REGION: Region = resolveRegion({
-  LEAD_COUNTRY: process.env.LEAD_COUNTRY,
-  LEAD_TIME_ZONE: process.env.LEAD_TIME_ZONE,
-  LEAD_CURRENCY: process.env.LEAD_CURRENCY,
-  LEAD_CITY: process.env.LEAD_CITY,
-  LEAD_AREAS: process.env.LEAD_AREAS,
-});
+declare global {
+  var __LEAD_REGION__: RegionEnv | undefined;
+}
+
+export const REGION: Region = resolveRegion(
+  typeof window === "undefined"
+    ? {
+        LEAD_COUNTRY: process.env.LEAD_COUNTRY,
+        LEAD_TIME_ZONE: process.env.LEAD_TIME_ZONE,
+        LEAD_CURRENCY: process.env.LEAD_CURRENCY,
+        LEAD_CITY: process.env.LEAD_CITY,
+        LEAD_AREAS: process.env.LEAD_AREAS,
+      }
+    : (globalThis.__LEAD_REGION__ ?? {}),
+);
 
 /** Accept-Language for Google and website checks. */
 export function acceptLanguage(r: Region = REGION): string {

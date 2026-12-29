@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import type { ImportReport, Table } from "@/lib/backup";
 import type { DataSummary } from "@/lib/data-summary";
 import type { BlockedRow } from "@/lib/delete-leads";
+import { IS_DESKTOP } from "@/lib/desktop";
 import { downloadExport } from "@/lib/download";
 import { formatPhone } from "@/lib/phone";
 import { REGION } from "@/lib/region";
@@ -400,7 +401,14 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
             <BlockedList blocked={summary.blocked} />
           </Card>
 
-          <Card title="Region" description="To change it, edit the LEAD_ settings in the .env file, then stop and start npm run app.">
+          <Card
+            title="Region"
+            description={
+              IS_DESKTOP
+                ? "To change it, open the File menu and choose Country and city."
+                : "To change it, edit the LEAD_ settings in the .env file, then stop and start npm run app."
+            }
+          >
             <dl className="grid grid-cols-1 gap-x-4 gap-y-2 text-xs sm:grid-cols-3">
               {(
                 [
@@ -418,7 +426,8 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
             </dl>
           </Card>
 
-          <Card
+          {/* the Windows app has no place to enter a key */}
+          {!IS_DESKTOP && <Card
             title="Google Places API"
             description={
               summary.provider === "places"
@@ -457,7 +466,7 @@ export function DataBoard({ summary }: { summary: DataSummary }) {
               </a>
               . Your Google Cloud billing page is the final word.
             </p>
-          </Card>
+          </Card>}
         </div>
       </main>
     </div>
