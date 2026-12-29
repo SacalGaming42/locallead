@@ -3,10 +3,11 @@
  * Builds the Windows installer: npm run desktop:build → build/installer/LocalLead-Setup-<version>.exe
  *
  * Next.js puts a self-contained server in .next/standalone. This copies it to build/server without anything that is
- * yours (.env, databases, notes), refuses to go on if something slipped through, and packs it with desktop/.
+ * yours (.env, databases, notes, the path of your folders), refuses to go on if something slipped through, and packs it with desktop/.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -53,6 +54,23 @@ if (secrets.length)
     const bytes = readFileSync(f);
     if (secrets.some((s) => bytes.includes(s))) leaked.push(`${relative(out, f)} (contains your Places API key)`);
   }
+// Next.js and Prisma write the project's folder into a few files, and with it often your Windows user name
+const spellings = (path) => {
+  const escaped = path.replaceAll("\\", "\\\\");
+  return [escaped.replaceAll("\\", "\\\\"), escaped, path, path.replaceAll("\\", "/")]; // longest first
+};
+const neutral = spellings("C:\\LocalLead");
+for (const f of files.filter((f) => /\.(js|cjs|mjs|json|map|html|rsc)$/.test(f))) {
+  const before = readFileSync(f, "utf8");
+  const after = spellings(root).reduce((text, path, i) => text.replaceAll(path, neutral[i]), before);
+  if (after !== before) writeFileSync(f, after);
+}
+const mine = [root, homedir()].flatMap(spellings).flatMap((p) => [p, encodeURI(p)]).map((p) => p.toLowerCase());
+for (const f of files) {
+  const text = readFileSync(f, "latin1").toLowerCase();
+  const wide = text.replaceAll("\0", ""); // Windows programs often store text with a zero after each letter
+  if (mine.some((p) => text.includes(p) || wide.includes(p))) leaked.push(`${relative(out, f)} (contains the path of your folders)`);
+}
 if (leaked.length) {
   console.error(`✗ These must not be in the installer:\n  ${leaked.join("\n  ")}`);
   process.exit(1);
