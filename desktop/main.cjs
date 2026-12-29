@@ -161,6 +161,7 @@ function buildMenu() {
         submenu: [
           { label: "Country and city…", click: changeRegion },
           { label: "Open data folder", click: () => shell.openPath(dataDir) },
+          { label: "Licences", click: () => shell.openPath(join(process.resourcesPath, "..", "THIRD-PARTY-LICENSES.txt")) },
           { type: "separator" },
           { role: "quit" },
         ],

@@ -10,6 +10,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, write
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { thirdPartyLicences } from "./third-party-licences.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const standalone = join(root, ".next", "standalone");
@@ -39,6 +40,8 @@ for (const part of ["server.js", "package.json", ".next", "node_modules"]) cpSyn
 cpSync(join(root, ".next", "static"), join(out, ".next", "static"), { recursive: true });
 // Next.js only copies the files it sees Playwright import; it also reads others by name (browsers.json)
 for (const p of ["playwright", "playwright-core"]) cpSync(join(root, "node_modules", p), join(out, "node_modules", p), { recursive: true });
+// Next.js always adds its image library, which the app doesn't use (next.config.ts)
+for (const p of ["sharp", "@img"]) rmSync(join(out, "node_modules", p), { recursive: true, force: true });
 cpSync(join(root, "prisma", "migrations"), join(out, "prisma", "migrations"), { recursive: true });
 
 // 2. Nothing private may ship, and nothing the server needs may be missing
@@ -81,7 +84,12 @@ for (const need of ["query_engine-windows.dll.node", "migration.sql", "browsers.
     process.exit(1);
   }
 
-// 3. The window around it
+// 3. The licences of everything in it
+const licences = thirdPartyLicences(root);
+writeFileSync(join(root, "build", "THIRD-PARTY-LICENSES.txt"), licences.text);
+console.log(`\nLicences of ${licences.count} packages collected`);
+
+// 4. The window around it
 run("npx tsx scripts/desktop-countries.ts");
 if (!existsSync(join(root, "desktop", "node_modules"))) run("npm ci --no-audit --no-fund", join(root, "desktop"));
 run(`npx electron-builder --win --publish never -c.extraMetadata.version=${version}`, join(root, "desktop"));
