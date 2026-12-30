@@ -189,6 +189,7 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | `npm run typecheck` / `npm run lint` | TypeScript / ESLint |
 | `npm run check:helpers` | unit checks (CSV, request guard, addresses, region, phone and money formats, pitch script, website classifier) |
 | `npm run check:open-data` | the open data search: areas, categories, website finder, score and script (made-up data, no network) |
+| `npm run check:licence` | licence keys and the trial of the Windows app (makes its own test keys) |
 | `npm run check:backup` | the copy setup makes before a database update (uses a throwaway database) |
 | `npm run db:verify-*` | database checks (`ingest`, `activity`, `tasks`, `hours`, `cadences`, `funnel`, `deals`, `dnc`, `scale`); they create and delete their own test rows; point `DATABASE_URL` at a copy if you're careful with your data |
 | `npm run websites:recheck` | re-check the website of every BROKEN lead (dry run; `-- --apply` to save) |
@@ -197,6 +198,14 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 + shadcn/ui, Prisma 6 with SQLit
 | `npm run db:seed` | demo data; refuses if the database has leads (`SEED_FORCE=1` replaces everything) |
 
 CI runs setup, checks, a build and a smoke test on macOS, Windows and Linux on every push (`.github/workflows/ci.yml`).
+
+### Trial and licence keys
+
+The Windows app can have a 14-day trial, after which finding new leads needs a licence key. Everything else always works: opening and editing leads, do-not-call, export and import. **This is off** until `desktop/licence-public-key.txt` exists when you build, and it never applies to `npm run app`.
+
+- `npm run licence setup` makes your key pair, once. The secret half goes to "LocalLead licences" in your home folder; the public half to that file. Whoever has the secret half can make keys, so keep it in a password manager.
+- `npm run licence new 12 "order 1"` makes a key with 12 months of updates and adds it to `issued.csv` next to the secret half. A key works forever with every version built before its updates end.
+- Keys are checked on the customer's computer and nothing is sent. So a shared key can't be switched off, and the number of computers isn't checked.
 
 ## License
 

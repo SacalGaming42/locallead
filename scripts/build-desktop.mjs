@@ -6,6 +6,7 @@
  * yours (.env, databases, notes, the path of your folders), refuses to go on if something slipped through, and packs it with desktop/.
  */
 import { spawnSync } from "node:child_process";
+import { createPublicKey } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
@@ -30,6 +31,17 @@ if (process.platform !== "win32") {
   console.error("✗ The installer is for Windows and has to be built on Windows.");
   process.exit(1);
 }
+
+// Licence keys are on when there is a public key: see scripts/licence.ts. The variable is for test builds.
+const keyFile = join(root, "desktop", "licence-public-key.txt");
+const publicKey = (process.env.LOCALLEAD_LICENCE_PUBLIC_KEY ?? (existsSync(keyFile) ? readFileSync(keyFile, "utf8") : "")).trim();
+if (publicKey)
+  try {
+    if (createPublicKey({ key: Buffer.from(publicKey, "base64url"), format: "der", type: "spki" }).asymmetricKeyType !== "ed25519") throw new Error();
+  } catch {
+    console.error("✗ The licence public key isn't one that scripts/licence.ts made.");
+    process.exit(1);
+  }
 
 run("npx next build", root, { LOCALLEAD_DESKTOP: "1" });
 
@@ -92,7 +104,9 @@ console.log(`\nLicences of ${licences.count} packages collected`);
 // 4. The window around it
 run("npx tsx scripts/desktop-countries.ts");
 if (!existsSync(join(root, "desktop", "node_modules"))) run("npm ci --no-audit --no-fund", join(root, "desktop"));
-run(`npx electron-builder --win --publish never -c.extraMetadata.version=${version}`, join(root, "desktop"));
+const extra = { version, releaseDate: new Date().toISOString().slice(0, 10), ...(publicKey && { licencePublicKey: publicKey }) };
+const metadata = Object.entries(extra).map(([k, v]) => `-c.extraMetadata.${k}=${v}`).join(" ");
+run(`npx electron-builder --win --publish never ${metadata}`, join(root, "desktop"));
 const count = (dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).length;
 const packed = count(join(root, "build", "installer", "win-unpacked", "resources", "server"));
 if (packed !== files.length) {
@@ -100,3 +114,4 @@ if (packed !== files.length) {
   process.exit(1);
 }
 console.log(`\n✓ build/installer/LocalLead-Setup-${version}.exe`);
+console.log(`  Trial and licence keys: ${publicKey ? `ON${process.env.LOCALLEAD_LICENCE_PUBLIC_KEY ? ", with the key from LOCALLEAD_LICENCE_PUBLIC_KEY (a test build, don't publish it)" : ""}` : "off, no public key"}`);

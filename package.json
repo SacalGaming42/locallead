@@ -23,6 +23,8 @@
     "db:reset": "prisma migrate reset --force",
     "db:verify": "tsx scripts/verify-seed.ts",
     "db:studio": "prisma studio",
+    "licence": "tsx scripts/licence.ts",
+    "check:licence": "tsx scripts/verify-licence.ts",
     "check:helpers": "tsx scripts/check-helpers.ts",
     "check:open-data": "tsx scripts/check-open-data.ts",
     "check:backup": "node scripts/verify-setup-backup.mjs",
